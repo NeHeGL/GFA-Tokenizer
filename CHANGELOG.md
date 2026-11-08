@@ -10,6 +10,7 @@ Verified against ~1,280 unique real editor-saved `.gfa` files (the tokenizer's o
 - **Known limitations resolved:** the four bytes after the lcp on `IF`/`FOR`/`NEXT`/`WHILE` headers are stale in-memory partner-line addresses the editor rebuilds on load (zero-fill is correct); the duplicate-opcode list (`MIN(`, `MAX(`, `AT(`, ...) is settled, since the editor's own table holds a single code for each.
 - **Fixed: a comparison that starts with a function call** (`IF XBIOS(4)=0`, `IF MENU(1)=40`, `WHILE FRE(0)>1`...) used the assignment-only combined `)=` token, which crashed the real 3.6TT compiler. The editor writes `)` then `=` in an expression; `INSERT arr(i)=value` keeps the combined token. 6,296 more real lines now match the editor exactly, none got worse.
 - **Fixed: procedure calls with string arguments** (`proc(a$)`, `@name(".GFA",f$)`). The editor writes `(` as `9d` when the first argument is a string and `,` as `9c` when the next argument is a string; we wrote the plain codes, which made the real compiler report `Parameter should be string`. 19,051 more real lines now match exactly, none worse.
+- **Fixed: float zero** (`IF a&=0`, `RETURN 0`, `x#=0`, `a+0`) is now the editor's one-byte `0` token instead of a 9-byte packed float. 66,568 more real lines now match exactly, none worse.
 - Net effect on the real-file comparison: 891 lines that previously differed from the editor now match exactly, with no line getting worse.
 
 ## Planned

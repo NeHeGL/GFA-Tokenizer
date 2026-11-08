@@ -805,7 +805,15 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
         num = parse_number(text, pos)
         if num is not None:
             value, is_float, newpos, base = num
-            if (was_binary_arith_op or (was_pending_unary_minus and was_array_open)) and base == 10:
+            if value == 0 and base == 10 and not was_pending_unary_minus and (
+                was_binary_arith_op or is_float or was_force_float_literal
+            ):
+                # Float-context zero has its own one-byte token (pft 184,
+                # display text '0'): 'IF a&=0', 'RETURN 0', 'x#=0', 'a+0'
+                # all store b8 in real editor-saved files, never a packed
+                # float (2,929/2,929 RETURN 0 lines; thousands of IF a=0).
+                out.append(184)
+            elif (was_binary_arith_op or (was_pending_unary_minus and was_array_open)) and base == 10:
                 # See just_saw_binary_arith_op's own docstring above:
                 # a plain literal (integer or float) right after a
                 # BINARY arithmetic operator uses pft 223 -- the packed
