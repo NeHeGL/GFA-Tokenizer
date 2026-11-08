@@ -261,6 +261,15 @@ for _i, _name in enumerate(GFASFT):
     if key not in SFT_TEXT_TO_CODE:
         SFT_TEXT_TO_CODE[key] = _i
 
+# GFA-BASIC 3.78 additions (see gfa_378_tables.py). Entries from the older
+# tables win on any name clash.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gfa_378_tables import NEW_PFT as _NEW378_PFT, NEW_SFT as _NEW378_SFT  # noqa: E402
+for _k, _v in _NEW378_PFT.items():
+    PFT_TEXT_TO_CODE.setdefault(_k, _v)
+for _k, _v in _NEW378_SFT.items():
+    SFT_TEXT_TO_CODE.setdefault(_k, _v)
+
 # Variable-suffix text -> type index (reverse of GFAVST; several types share
 # no suffix text of their own -- e.g. label/PROCEDURE/FUNCTION names are
 # resolved by identifier-pool group context, not by a sigil in GFAVST).
@@ -1128,6 +1137,17 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
         kw = _try_match_keyword(text, pos, PFT_TEXT_TO_CODE, _MAX_PFT_WORD_LEN)
         sft = _try_match_keyword(text, pos, SFT_TEXT_TO_CODE, _MAX_SFT_WORD_LEN)
         var_len = (varref[3] - pos) if varref is not None else -1
+        # A bare-word 3.78-only name (CMDLINE$, GURU, MSG ...) loses to a
+        # same-spelled variable: older programs use such names freely.
+        if kw is not None and text[pos:kw[1]].upper() in _NEW378_PFT and text[pos:kw[1]].rstrip("({").lower() in _DECLARED_DIM_NAMES:
+            kw = None
+        if sft is not None and text[pos:sft[1]].upper() in _NEW378_SFT and text[pos:sft[1]].rstrip("({").lower() in _DECLARED_DIM_NAMES:
+            sft = None
+        if varref is not None:
+            if kw is not None and not text[pos:kw[1]].endswith(("(", "{", ")")) and text[pos:kw[1]].upper() in _NEW378_PFT and kw[1] <= varref[3]:
+                kw = None
+            if sft is not None and not text[pos:sft[1]].endswith(("(", "{", ")")) and text[pos:sft[1]].upper() in _NEW378_SFT and sft[1] <= varref[3]:
+                sft = None
         kw_len = (kw[1] - pos) if kw is not None else -1
         sft_len = (sft[1] - pos) if sft is not None else -1
         best = max(var_len, kw_len, sft_len)
@@ -1432,11 +1452,16 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             code, newpos = sft
             matched = text[pos:newpos]
             matched_upper = matched.upper()
-            out.append(208)
-            out.append(_sft_variant(matched_upper, text, newpos, end, code))
+            if code > 255:
+                out.append(code >> 8)
+                out.append(code & 255)
+            else:
+                out.append(208)
+                out.append(_sft_variant(matched_upper, text, newpos, end, code))
             last_was_string = matched_upper.rstrip("(").endswith("$")
             last_was_string_literal = False
-            paren_depth += 1
+            if code <= 255 or matched_upper.endswith(("(", "{")):
+                paren_depth += 1
             if matched_upper.endswith(("(", "{")):
                 rstack.append(matched_upper.rstrip("(").endswith("$") if matched_upper.endswith("(") else False)
             # Same fix as the GFAPFT keyword branch above: a match
@@ -3907,6 +3932,7 @@ _NEW378_KEYWORDS = {
     "ARRAYSETC": 2956, "BLKCPY": 2980, "NVDIPAL": 2984,
 }
 _INLINE_INFO: list[tuple[int, int]] = []  # (prefix length, data length) of the INLINE line just encoded
+_DECLARED_DIM_NAMES: set[str] = set()  # lowercase sigil'd DIM array names in the file being tokenized
 _USER_PROC_NAMES: set[str] = set()  # lowercase PROCEDURE/FUNCTION names in the file being tokenized
 _SIMPLE_KEYWORDS.update(_NEW378_KEYWORDS)
 
@@ -4235,6 +4261,11 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
     declared_arrays = _scan_declared_bare_arrays(lines)
     declared_deffn = _scan_declared_deffn_names(lines)
     _USER_PROC_NAMES.clear()
+    _DECLARED_DIM_NAMES.clear()
+    for _l in lines:
+        _m = re.match(r"^\s*DIM\s+(.*)$", _l, re.IGNORECASE)
+        if _m:
+            _DECLARED_DIM_NAMES.update(x.lower() for x in re.findall(r"([A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?)\(", _m.group(1)))
     _USER_PROC_NAMES.update(m.group(1).lower() for m in (re.match(r"^\s*>?\s*(?:PROCEDURE|FUNCTION)\s+([A-Za-z0-9_][A-Za-z0-9_.]*)", l, re.IGNORECASE) for l in lines) if m)
     encoded: list[bytes] = []
     select_stack: list[bool] = []
