@@ -4570,6 +4570,13 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
     for _t, _n in pool_seed or ():   # diagnostic: (group, name) pairs in a known order
         pool.get_or_add(_t, _n)
     for entry in var_order or ():
+        # label:NAME  proc:NAME  func:NAME  func$:NAME   (written by the GFA Detokenizer's
+        # --var-order-out) pre-seed the label / PROCEDURE / FUNCTION name groups too
+        pm = re.match(r"^(label|proc|func\$?):(.+)$", entry, re.IGNORECASE)
+        if pm:
+            kind = pm.group(1).lower()
+            pool.get_or_add({"label": 10, "proc": 11, "func": 14, "func$": 15}[kind], pm.group(2))
+            continue
         ref = parse_var_ref(entry, 0)
         if ref is None:
             raise GfaTokenizeError(f"bad --var-order entry: {entry!r}")
@@ -4790,8 +4797,9 @@ def run_cli(argv: list[str] | None = None) -> int:
     parser.add_argument("input", type=Path, nargs="?", help="Plain-text .lst source")
     parser.add_argument("-o", "--output", type=Path, help="Output file (default: <name>.gfa)")
     parser.add_argument("--var-order", type=Path, metavar="FILE",
-                        help="text file, one variable per line with its sigil (v1%%, s$, a%%(, ...): pre-seeds the per-type "
-                             "name lists in that order so the compiler allocates slots in it")
+                        help="text file, one name per line (v1%%, s$, a%%(, ... or label:NAME, proc:NAME, func:NAME): pre-seeds "
+                             "the per-type name lists in that order so the compiler allocates slots in it; "
+                             "the GFA Detokenizer writes this file with --var-order-out")
     parser.add_argument("--inline-dir", type=Path, metavar="DIR",
                         help="embed INLINE data: the Nth INLINE statement (source order) takes its bytes from "
                              "DIR/code_NNN.inl (code_001.inl is the first); a missing file keeps the zero fill, "
