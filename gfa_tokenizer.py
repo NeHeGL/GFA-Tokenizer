@@ -4777,6 +4777,9 @@ def run_cli(argv: list[str] | None = None) -> int:
         if args.var_order:
             var_order = [ln.strip() for ln in args.var_order.read_text(encoding="latin1").splitlines()
                          if ln.strip() and not ln.startswith("#")]
+        if args.inline_dir is not None and not args.inline_dir.is_dir():
+            print(f"Error: --inline-dir {args.inline_dir} is not a folder", file=sys.stderr)
+            return 1
         line_count = tokenize_file(args.input, output, var_order, args.inline_dir)
     except GfaTokenizeError as exc:
         print(f"Error: {exc}", file=sys.stderr)
