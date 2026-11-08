@@ -540,6 +540,27 @@ _CURRENT_DECLARED_DEFFN: frozenset[str] = frozenset()
 # text still contains the ')=' / '}=' split point.
 _COMBINED_EQ_OK = False
 
+# Procedure-call argument lists use alternate '(' / ',' opcodes when the
+# argument that follows is a string (pft 157 / 156 vs the usual 35 / 33).
+# Verified on real files: do_fsel(".GFA",f$) -> 9d ... 9c, d.print(t$,TRUE)
+# -> 9d ... 21, all-numeric calls -> 23 ... 21.
+_CALL_ARG_MODE = False
+_CALL_STRING_OPEN = 0x9D
+_CALL_STRING_COMMA = 0x9C
+
+
+def _encode_call_args(args: str, pool) -> bytes:
+    global _CALL_ARG_MODE
+    out = bytearray()
+    out.append(_CALL_STRING_OPEN if _expr_starts_string(args) else PFT_TEXT_TO_CODE["("])
+    _CALL_ARG_MODE = True
+    try:
+        out += tokenize_expr(args, 0, len(args), pool)
+    finally:
+        _CALL_ARG_MODE = False
+    out.append(PFT_TEXT_TO_CODE[")"])
+    return bytes(out)
+
 
 def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bool = False, bare_word_is_label: bool = False, seed_binary_arith_op: bool = False, seed_force_float_literal: bool = False, assume_not_first: bool = False, seed_zero_filler: bool = True) -> bytes:
     out = bytearray()
@@ -1204,7 +1225,13 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 is_str_2nd = len(inner_parts) > 1 and _expr_starts_string(inner_parts[1])
                 out.append(130 if is_str_2nd else 129)
             else:
-                out.append(_function_opcode(matched, text, newpos, end, code))
+                _opcode = _function_opcode(matched, text, newpos, end, code)
+                if matched == "," and _CALL_ARG_MODE and paren_depth == 0 and _expr_starts_string(text[newpos:end]):
+                    # Procedure-call argument list: the editor writes the
+                    # 'string follows' variant of ',' (0x9c) when the next
+                    # argument is string-typed (mined from real files).
+                    _opcode = _CALL_STRING_COMMA
+                out.append(_opcode)
                 if matched.upper() in ("L:", "W:"):
                     # Size-cast markers for GEMDOS/XBIOS/BIOS call args
                     # (confirmed real syntax, GFA_BASIC_Version_3_
@@ -3412,9 +3439,7 @@ def encode_line(
         push16(out, idx)
         args = m.group(3)
         if args is not None and args.strip():
-            out.append(PFT_TEXT_TO_CODE["("])
-            out += tokenize_expr(args, 0, len(args), pool)
-            out.append(PFT_TEXT_TO_CODE[")"])
+            out += _encode_call_args(args, pool)
         _append_comment(out, comment)
         return bytes(out)
 
@@ -3484,9 +3509,7 @@ def encode_line(
         push16(out, idx)
         args = m.group(3)
         if args is not None and args.strip():
-            out.append(PFT_TEXT_TO_CODE["("])
-            out += tokenize_expr(args, 0, len(args), pool)
-            out.append(PFT_TEXT_TO_CODE[")"])
+            out += _encode_call_args(args, pool)
         _append_comment(out, comment)
         return bytes(out)
 
