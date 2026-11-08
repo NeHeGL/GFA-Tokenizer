@@ -540,6 +540,26 @@ _CURRENT_DECLARED_DEFFN: frozenset[str] = frozenset()
 # text still contains the ')=' / '}=' split point.
 _COMBINED_EQ_OK = False
 
+# The line currently being encoded (encode_line's own output buffer), so
+# tokenize_expr can know the absolute byte offset it is writing at. The
+# real editor word-aligns every 4-byte integer / 8-byte packed-float
+# payload: an integer opcode at an EVEN offset is the odd code (201) plus
+# one filler byte, at an ODD offset it is the plain even code (200); a
+# packed float at an even offset is pft 221 + a marker byte, at an odd
+# offset pft 223 with no marker. (Confirmed on thousands of real lines.)
+_LINE_OUT = None
+
+
+def _emit_int_literal(out: bytearray, off: int, base: int, value: int, filler: int) -> None:
+    even = {10: 200, 16: 202, 8: 204, 2: 206}[base]
+    if off % 2 == 0:
+        out.append(even + 1)
+        out.append(filler)
+    else:
+        out.append(even)
+    push32(out, int(value))
+
+
 # Procedure-call argument lists use alternate '(' / ',' opcodes when the
 # argument that follows is a string (pft 157 / 156 vs the usual 35 / 33).
 # Verified on real files: do_fsel(".GFA",f$) -> 9d ... 9c, d.print(t$,TRUE)
@@ -555,15 +575,18 @@ def _encode_call_args(args: str, pool) -> bytes:
     out.append(_CALL_STRING_OPEN if _expr_starts_string(args) else PFT_TEXT_TO_CODE["("])
     _CALL_ARG_MODE = True
     try:
-        out += tokenize_expr(args, 0, len(args), pool)
+        # +1: the '(' just appended to this local buffer is not yet in the line
+        out += tokenize_expr(args, 0, len(args), pool, base_off=(len(_LINE_OUT) if _LINE_OUT is not None else 0) + 1)
     finally:
         _CALL_ARG_MODE = False
     out.append(PFT_TEXT_TO_CODE[")"])
     return bytes(out)
 
 
-def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bool = False, bare_word_is_label: bool = False, seed_binary_arith_op: bool = False, seed_force_float_literal: bool = False, assume_not_first: bool = False, seed_zero_filler: bool = True) -> bytes:
+def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bool = False, bare_word_is_label: bool = False, seed_binary_arith_op: bool = False, seed_force_float_literal: bool = False, assume_not_first: bool = False, seed_zero_filler: bool = True, base_off: int | None = None) -> bytes:
     out = bytearray()
+    if base_off is None:
+        base_off = len(_LINE_OUT) if _LINE_OUT is not None else 0
     # Tracks whether the most recently emitted atom (literal, var-ref, or
     # builtin-function call) was string-typed -- used to pick the right
     # code for an ambiguous operator ('+' or a comparison, see
@@ -781,7 +804,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     args = text[pos + 1 : close - 1]
                     out.append(PFT_TEXT_TO_CODE["("])
                     if args.strip():
-                        out += tokenize_expr(args, 0, len(args), pool)
+                        out += tokenize_expr(args, 0, len(args), pool, base_off=base_off + len(out))
                     out.append(PFT_TEXT_TO_CODE[")"])
                     pos = close
                 last_was_string = ftype == 15
@@ -834,7 +857,11 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # takes priority here.
                 float_bytes = bytearray(double_to_gfa_float(value))
                 float_bytes[0] |= 0x80
-                out.append(223)
+                if (base_off + len(out)) % 2 == 0:
+                    out.append(221)
+                    out.append(0)
+                else:
+                    out.append(223)
                 out += float_bytes
             elif was_pending_unary_minus or is_float or was_force_float_literal:
                 # pft 219 (a plain packed float with no sign byte) is
@@ -866,8 +893,12 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # guessing at this shape for it too.
                 float_bytes = bytearray(double_to_gfa_float(abs(value)))
                 float_bytes[0] |= 0x80
-                out.append(221)
-                out.append(0x80 if (was_pending_unary_minus and not is_float) else 0x00)
+                _neg_int = was_pending_unary_minus and not is_float
+                if not _neg_int and (base_off + len(out)) % 2 == 1:
+                    out.append(223)
+                else:
+                    out.append(221)
+                    out.append(0x80 if _neg_int else 0x00)
                 out += float_bytes
             elif was_first_token and not was_array_open:
                 # The very first token of this tokenize_expr call, but
@@ -893,10 +924,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # context wants a plain ZERO filler byte, not the pair's
                 # own even code the way this project used to emit
                 # unconditionally here.
-                even = {10: 200, 16: 202, 8: 204, 2: 206}[base]
-                out.append(even + 1)
-                out.append(0)
-                push32(out, int(value))
+                _emit_int_literal(out, base_off + len(out), base, value, 0)
             elif not was_array_open:
                 # Plain form: no filler byte. Used for every numeric
                 # literal except the first one right after an array
@@ -904,8 +932,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # above and the odd/filler branch just below), and
                 # except the very first token of the whole expression
                 # (see was_first_token's own branch just above).
-                out.append({10: 200, 16: 202, 8: 204, 2: 206}[base])
-                push32(out, int(value))
+                _emit_int_literal(out, base_off + len(out), base, value, 0)
             else:
                 # Base determines the *pair* of pft codes (200/201=
                 # decimal, 202/203=hex, 204/205=octal, 206/207=binary --
@@ -933,9 +960,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # RTLIBTS2's own 'LEFT$(c$,3)'/'RIGHT$(c$,3)' count
                 # argument, which needs the even-code form, not 0x00.
                 even = {10: 200, 16: 202, 8: 204, 2: 206}[base]
-                out.append(even + 1)
-                out.append(0 if was_zero_filler else even)
-                push32(out, int(value))
+                _emit_int_literal(out, base_off + len(out), base, value, 0 if was_zero_filler else even)
                 odd_filler_pending = False
             pos = newpos
             last_was_string = False
@@ -1410,9 +1435,9 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     # '&X110000') needs the pair's own even-code filler
                     # (0xce), not the plain 0x00 this call's normal
                     # default would otherwise use.
-                    out += tokenize_expr(prefix, 0, len(prefix), pool, array_open=True, seed_zero_filler=False)
+                    out += tokenize_expr(prefix, 0, len(prefix), pool, array_open=True, seed_zero_filler=False, base_off=base_off + len(out))
                     out.append(PFT_TEXT_TO_CODE[","])
-                out += tokenize_expr(arg_parts[-1], 0, len(arg_parts[-1]), pool, array_open=True)
+                out += tokenize_expr(arg_parts[-1], 0, len(arg_parts[-1]), pool, array_open=True, base_off=base_off + len(out))
                 out.append(PFT_TEXT_TO_CODE[")"])
                 pos = p2
                 paren_depth -= 1
@@ -1894,7 +1919,9 @@ def encode_line(
         body, comment = _split_trailing_comment(body)
         body = body.rstrip()
 
+    global _LINE_OUT
     out = bytearray()
+    _LINE_OUT = out
 
     if body == "":
         if comment is not None:
