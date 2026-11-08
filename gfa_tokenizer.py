@@ -1117,8 +1117,9 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             nm
             and text[nm.end() : nm.end() + 1] == "("
             and (
-                (nm.group(0).lower() in _CURRENT_DECLARED_ARRAYS and nm.group(0).lower() not in _BUILTIN_BARE_ARRAYS)
-                or nm.group(0).lower() in _FALLBACK_AS_ARRAY_NAMES
+                (nm.group(0).lower() in _CURRENT_DECLARED_ARRAYS and nm.group(0).lower() not in _BUILTIN_BARE_ARRAYS
+                 and not _builtin_function_wins(nm.group(0), text, nm.end(), end))
+                or (nm.group(0).lower() in _FALLBACK_AS_ARRAY_NAMES and text[nm.end() : nm.end() + 2] != "()")
             )
         ):
             # The 8 VDI-pseudo-array names (CONTRL/INTIN/etc, added to
@@ -1616,7 +1617,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 out.append(_sft_variant(matched_upper, text, newpos, end, code))
             last_was_string = matched_upper.rstrip("(").endswith("$")
             last_was_string_literal = False
-            if code <= 255 or matched_upper.endswith(("(", "{")):
+            if matched_upper.endswith(("(", "{")):
                 paren_depth += 1
             if matched_upper.endswith(("(", "{")):
                 rstack.append(matched_upper.rstrip("(").endswith("$") if matched_upper.endswith("(") else False)
@@ -3389,6 +3390,8 @@ def encode_line(
             lcp = 848
         if lcp == 588 and rest.lstrip().startswith("#"):
             lcp = 592      # PRINT #ch,...: its own lcp, items without the numeric marker
+        if lcp == 420 and re.match(r"^\s*[A-Za-z_][A-Za-z0-9_.]*\s*$", rest) and rest.strip().upper() != "NEXT":
+            lcp = 424      # RESUME label
         if lcp == 1432 and re.match(r"^\s*OFFSET\b", rest, re.IGNORECASE):
             lcp = 1440     # CLIP OFFSET x,y
         if lcp == 472 and re.match(r"^\s*[A-Za-z_][A-Za-z0-9_.]*[#$%!&|]?\(\)\s*,", rest):
@@ -3450,13 +3453,12 @@ def encode_line(
         if _swap_star:
             out.append(7)
         if rest.strip():
-            if lcp in PRINT_LCPS or (lcp == 592 and re.match(r"^\s*#[^,]*,", rest)):
+            if lcp in PRINT_LCPS or (lcp == 592 and re.match(r"^\s*#[^,;]*[,;]", rest)):
                 if lcp == 592:
                     # PRINT #ch,items: the channel, then items marked like plain PRINT
-                    _cm = re.match(r"^\s*(#[^,]*?)\s*,\s*(.*)$", rest)
-                    out += tokenize_expr(_cm.group(1), 0, len(_cm.group(1)), pool)
-                    out.append(PFT_TEXT_TO_CODE[","])
-                    rest = _cm.group(2)
+                    _cm = re.match(r"^\s*(#[^,;]*?)\s*([,;])\s*(.*)$", rest)
+                    out += tokenize_expr(_cm.group(1) + _cm.group(2), 0, len(_cm.group(1)) + 1, pool)
+                    rest = _cm.group(3)
                 # PRINT/LPRINT USING fmt,item;item... -- 'USING ' is its
                 # own dedicated GFAPFT token (163), emitted directly
                 # (not through _split_print_items/pft-55 marking, which
@@ -3537,7 +3539,17 @@ def encode_line(
                 # (424/428) aren't in this set -- their own real-source
                 # trigger is still unconfirmed (see _SIMPLE_KEYWORDS'
                 # own comment), left untouched rather than guessed.
-                out += tokenize_expr(rest, 0, len(rest), pool, bare_word_is_label=True)
+                _lm = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_.]*)\s*$", rest)
+                if _lm:
+                    idx = pool.get_or_add(10, _lm.group(1))
+                    if idx < 256:
+                        out.append(224 + 10)
+                        out.append(idx)
+                    else:
+                        out.append(240 + 10)
+                        push16(out, idx)
+                else:
+                    out += tokenize_expr(rest, 0, len(rest), pool, bare_word_is_label=True)
             elif lcp in (1616, 444, 448, 852):
                 # BSAVE/BGET/BPUT/BMOVE: the LAST top-level argument
                 # (their own byte-count/length) uses the odd-filler
@@ -3707,7 +3719,8 @@ def encode_line(
                 if prefix:
                     out += tokenize_expr(prefix, 0, len(prefix), pool)
                     out.append(PFT_TEXT_TO_CODE[","])
-                out += tokenize_expr(parts[-1], 0, len(parts[-1]), pool, seed_binary_arith_op=True)
+                out += tokenize_expr(parts[-1], 0, len(parts[-1]), pool,
+                                     seed_binary_arith_op=re.search(r"[.]", parts[-1]) is not None)
             elif lcp == 1296:
                 # FIELD: each 'length AS name$' clause's own length
                 # argument uses a forced-float packed-float form, not a
@@ -3962,7 +3975,7 @@ HEADER_SKIP4_LCP = {4, 12, 16, 20, 32, 48, 56, 60, 64, 172, 176, 196, 200, 204, 
 # bare_word_is_label call site's own comment for why this needs special
 # handling instead of the plain tokenize_expr(rest, ...) fallthrough
 # every other entry uses.
-_LABEL_TARGET_LCPS = {232, 236, 420}
+_LABEL_TARGET_LCPS = {232, 236, 424}
 
 _SIMPLE_KEYWORDS = {
     "DO": 0, "LOOP": 4, "REPEAT": 8, "UNTIL": 12, "WHILE": 16, "WEND": 20,
@@ -4324,6 +4337,10 @@ def _expr_starts_string(text: str) -> bool:
         return False
     if s[0] == '"':
         return True
+    if s[0] == "@" and re.match(r"@[A-Za-z_][A-Za-z0-9_.]*[$]", s):
+        return True            # @name$(...): a string function call
+    if s[:5].upper() == "CHAR{":
+        return True
     if parse_number(s, 0) is not None:
         return False
     varref = parse_var_ref(s, 0)
@@ -4406,6 +4423,42 @@ _VDI_ARRAY_ASSIGN_LCP = {
 }
 
 
+_ARRAY_DIMS: dict[str, int] = {}     # declared bare array name -> number of dimensions
+
+
+def _builtin_function_wins(name: str, text: str, open_idx: int, end: int) -> bool:
+    """A file may DIM an array that shares its name with a builtin function
+    (DIM mul(10) next to MUL(a,b)); the call is the function when its argument
+    count differs from the array's dimension count."""
+    key = name.upper() + "("
+    if key not in SFT_TEXT_TO_CODE and key not in PFT_TEXT_TO_CODE:
+        return False
+    return _call_arg_count(text, open_idx, end) != _ARRAY_DIMS.get(name.lower(), 1)
+
+
+def _call_arg_count(text: str, open_idx: int, end: int) -> int:
+    """Number of top-level comma-separated arguments of the '(' at text[open_idx]."""
+    depth = 0
+    count = 1
+    in_q = False
+    i = open_idx
+    while i < end:
+        ch = text[i]
+        if ch == '"':
+            in_q = not in_q
+        elif not in_q:
+            if ch in "({":
+                depth += 1
+            elif ch in ")}":
+                depth -= 1
+                if depth == 0:
+                    return count
+            elif ch == "," and depth == 1:
+                count += 1
+        i += 1
+    return count
+
+
 def _scan_declared_bare_arrays(lines: list[str]) -> set[str]:
     """Whole-file pre-scan for DIM'd array names with no explicit type
     suffix -- used to gate bare array-element assignment recognition (see
@@ -4429,12 +4482,14 @@ def _scan_declared_bare_arrays(lines: list[str]) -> set[str]:
     this file's full expression grammar just for a pre-pass.
     """
     declared: set[str] = set(_BUILTIN_BARE_ARRAYS)
+    _ARRAY_DIMS.clear()
     for line in lines:
         m = _DIM_LINE_RE.match(line)
         if not m:
             continue
         for nm in _DIM_BARE_NAME_RE.finditer(m.group(1)):
             declared.add(nm.group(1).lower())
+            _ARRAY_DIMS[nm.group(1).lower()] = _call_arg_count(m.group(1), nm.end() - 1, len(m.group(1)))
     return declared
 
 
