@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Token-aware line compare in `tools/oracle_cmp.py` (no longer mis-reads `0xff` inside packed floats). `==>` remark lines (lcp 464) and `ON MENU n` (lcp 552, bare `ON MENU` stays 548) match the 3.78 editor.
 - `SELECT` on a string expression uses the string-select lcp, and `CASE "text"` inside it uses the editor's `c7` string form.
 - **Milestone:** MV2N, MV2P, MV2Q, MV2R and MV2S tokenize and compile (3.6TT, `$S& $S< $F<`) to a `.PRG` byte-identical to the one built from the editor-saved `.GFA`.
 - **3.78 functions and constants:** about 900 more function, array-style and constant entries from the 3.78 editor's expression table (`OB_SELECTED(`, `PIXEL16(`, `BFIND(`, `LCASE$(`, `GETREZ()`, `V_*`, `VQ_*`, `F*` GEMDOS/MiNT calls, ...) tokenize with the editor's one- and two-byte codes (`gfa_378_tables.py`). In older programs, a same-spelled variable, DIM'd array or PROCEDURE keeps winning over a 3.78-only name.

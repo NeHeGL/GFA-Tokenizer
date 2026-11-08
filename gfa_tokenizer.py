@@ -2270,6 +2270,17 @@ def encode_line(
             out.append(0)
         return bytes(out)
 
+    if body.startswith("==>"):
+        passthru = body[3:]
+        if passthru.startswith(" "):
+            passthru = passthru[1:]
+        push16(out, 464)
+        out += passthru.encode("latin1", errors="replace")
+        out.append(0x0D)
+        if len(out) & 1:
+            out.append(0)
+        return bytes(out)
+
     # "$directive" -- a metacommand/compiler-directive line (e.g. "$m
     # 1000000" reserving workspace memory). GFALCT's own "$" text (lcp
     # 1644) has no trailing space and the decoder appends the raw
@@ -2696,6 +2707,13 @@ def encode_line(
     # one now-confirmed case, but are NOT independently ground-truth-
     # confirmed yet -- flag for re-verification if a real compile of any
     # of those five ever becomes available.
+    m = re.match(r"^ON\s+MENU\s+(\d+)\s*$", body, re.IGNORECASE)
+    if m:
+        push16(out, 552)
+        out += tokenize_expr(m.group(1), 0, len(m.group(1)), pool)
+        _append_comment(out, comment)
+        return bytes(out)
+
     m = re.match(r"^ON\s+MENU\s+MESSAGE\s+GOSUB\s+([A-Za-z_][A-Za-z0-9_.]*)\s*$", body, re.IGNORECASE)
     if m:
         idx = pool.get_or_add(11, m.group(1))
