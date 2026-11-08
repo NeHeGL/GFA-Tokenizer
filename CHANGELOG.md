@@ -8,6 +8,7 @@ Verified against ~1,280 unique real editor-saved `.gfa` files (the tokenizer's o
 - **New assignment targets:** `OB_SPEC(tree,obj)=value`, `ADDRIN(n)=value`, `ADDROUT(n)=value`.
 - **Function opcodes now chosen like the editor:** `HEX$(`, `OCT$(`, `BIN$(`, `ROUND(`, `INPUT$(` and `STR$(` select their opcode by argument count; `STRING$(` by the type of its second argument (string variables and functions, not only literals).
 - **Known limitations resolved:** the four bytes after the lcp on `IF`/`FOR`/`NEXT`/`WHILE` headers are stale in-memory partner-line addresses the editor rebuilds on load (zero-fill is correct); the duplicate-opcode list (`MIN(`, `MAX(`, `AT(`, ...) is settled, since the editor's own table holds a single code for each.
+- **Fixed: a comparison that starts with a function call** (`IF XBIOS(4)=0`, `IF MENU(1)=40`, `WHILE FRE(0)>1`...) used the assignment-only combined `)=` token, which crashed the real 3.6TT compiler. The editor writes `)` then `=` in an expression; `INSERT arr(i)=value` keeps the combined token. 6,296 more real lines now match the editor exactly, none got worse.
 - Net effect on the real-file comparison: 891 lines that previously differed from the editor now match exactly, with no line getting worse.
 
 ## Planned

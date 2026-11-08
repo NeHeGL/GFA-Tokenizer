@@ -536,6 +536,11 @@ _CURRENT_DECLARED_ARRAYS: frozenset[str] = frozenset()
 _CURRENT_DECLARED_DEFFN: frozenset[str] = frozenset()
 
 
+# True only while tokenizing an assignment-shaped statement (INSERT) whose
+# text still contains the ')=' / '}=' split point.
+_COMBINED_EQ_OK = False
+
+
 def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bool = False, bare_word_is_label: bool = False, seed_binary_arith_op: bool = False, seed_force_float_literal: bool = False, assume_not_first: bool = False, seed_zero_filler: bool = True) -> bytes:
     out = bytearray()
     # Tracks whether the most recently emitted atom (literal, var-ref, or
@@ -1062,6 +1067,15 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
         elif kw_len == best and not prefer_sft:
             code, newpos = kw
             matched = text[pos:newpos]
+            if matched in (")=", "}=") and not _COMBINED_EQ_OK:
+                # The combined ')=' / '}=' tokens (pft 57 / 67) belong only
+                # to assignment statements, which push them explicitly. Inside
+                # an expression the editor writes ')' then '=' (e.g.
+                # 'IF XBIOS(4)=0' -> ... d0 56 c9 <4> 20 13 b8). Using the
+                # combined token here crashed the real compiler.
+                matched = matched[0]
+                code = PFT_TEXT_TO_CODE[matched]
+                newpos = pos + 1
             op_key = matched.upper() if matched[:1].isalpha() else matched
             # General "inside function-call/grouping parens" depth
             # counter -- see last_was_string_literal's own docstring:
@@ -3090,6 +3104,16 @@ def encode_line(
                 # this can't just go through the generic tokenize_expr
                 # call every other _SIMPLE_KEYWORDS statement uses.
                 out += _encode_dim_list(rest, pool)
+            elif lcp == 1400:
+                # INSERT arr(i)=value is assignment-shaped: the editor
+                # uses the combined ')=' token (pft 57) here, unlike a
+                # comparison inside an expression (see tokenize_expr).
+                global _COMBINED_EQ_OK
+                _COMBINED_EQ_OK = True
+                try:
+                    out += tokenize_expr(rest, 0, len(rest), pool)
+                finally:
+                    _COMBINED_EQ_OK = False
             elif lcp in _LABEL_TARGET_LCPS:
                 # GOTO/RESTORE/RESUME: their bare-word target is a LABEL
                 # (type 10), never a variable -- see tokenize_expr's own
