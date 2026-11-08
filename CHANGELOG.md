@@ -4,6 +4,9 @@
 
 - `SELECT` on a string expression uses the string-select lcp, and `CASE "text"` inside it uses the editor's `c7` string form.
 - **Milestone:** MV2N, MV2P, MV2Q, MV2R and MV2S tokenize and compile (3.6TT, `$S& $S< $F<`) to a `.PRG` byte-identical to the one built from the editor-saved `.GFA`.
+- **`--inline-dir DIR`:** embeds INLINE machine code. The Nth INLINE statement takes its bytes from `DIR/code_NNN.inl`; a missing file keeps the zero fill, a length mismatch is an error.
+- **3.78 statement keywords:** 161 additional commands from the GBE 3.78 keyword table (`BEEP`, `SET.SXYWH`, `PIXEL16`, `MEMCPY`, `RGB_INVERT`, ...) tokenize as plain `keyword args` statements. A name the file defines as its own `PROCEDURE` stays a procedure call, so older programs are unaffected.
+- Header `sep[36]`/`sep[37]` (variable storage hint) now matches the editor for BYTE and BOOL variable groups.
 - INLINE lines now match the editor's layout (var, `,`, length as an integer literal, sentinel, zero-filled buffer); the machine code is loaded at run time by the BLOAD that follows.
 - Blank lines in the .LST are dropped, as the editor's loader does (file line counts now match).
 - Negative constants in integer-argument slots (`MALLOC(-1)`, `L:-1`) are plain integer literals.

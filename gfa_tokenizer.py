@@ -3121,6 +3121,7 @@ def encode_line(
         out += tokenize_expr(expr, 0, len(expr), pool, base_off=len(out))
         out.append(70)
         out.append(0)
+        _INLINE_INFO.append((len(out), length))
         out += bytes(length)
         if len(out) % 2 == 1:
             out.append(0)
@@ -3867,6 +3868,49 @@ _SIMPLE_KEYWORDS = {
     "FUNCTION": 40,
 }
 
+# GFA-BASIC 3.78 (GBE) statement keywords, lcps read from the 3.78 editor's
+# own keyword table (gbe.prg). Plain 'keyword args' statements: lcp, the
+# argument expressions, sentinel.
+_NEW378_KEYWORDS = {
+    "TOPW": 1096, "TOUCH": 1304, "SET.MFDB": 1840, "SET.PXYWH": 1844, "BZERO": 1848,
+    "BFILL": 1852, "BXLATE": 1856, "BEEP": 1860, "GHIDEM": 1864, "GSHOWM": 1868, "GMOUSE": 1872,
+    "VCURVE": 1876, "VGET": 1884, "VPLOT": 1888, "RGB_AVERAGE": 1892, "TMOUSE": 1896,
+    "VLINE": 1900, "CPUFLUSH": 1904, "BCRYPT": 1908, "GSTICK": 1912, "VSGET": 1916,
+    "VSPUT": 1920, "VCLS": 1924, "VPALGET": 1928, "VPALSET": 1932, "LOG_MSG": 1936,
+    "LOG_SET": 1940, "LOG_FILE": 1944, "LOG_KILL": 1948, "SET.PXYXY": 1952, "VBOX": 1956,
+    "TBITBLT": 1960, "SCALL": 1964, "VPUT": 1968, "STRPOKE": 1976, "SET.SOCKADDR_IN": 1980,
+    "TPUT": 1984, "SNDH": 1988, "MEMSWAP&": 1992, "MEMSWAP%": 1996, "MEMFILL&": 2000,
+    "MEMFILL%": 2004, "PALGET": 2008, "PALSET": 2012, "C2P": 2028, "SET.SXYWH": 2032,
+    "SET.DXYWH": 2036, "WARMBOOT": 2048, "JOYPAD": 2052, "SLEEP": 2056, "MEMZERO&": 2060,
+    "MEMZERO%": 2064, "SET.SXYXY": 2068, "SET.DXYXY": 2072, "SET.RXYWH": 2076, "ENDSEEK": 2080,
+    "SET.GCBITMAP": 2084, "MEMAND": 2088, "MEMOR": 2092, "MEMXOR": 2096, "MEMBSET|": 2100,
+    "MEMBSET&": 2104, "MEMBSET%": 2108, "MEMBCLR|": 2112, "MEMBCLR&": 2116, "MEMBCLR%": 2120,
+    "MEMBCHG|": 2124, "MEMBCHG&": 2128, "MEMBCHG%": 2132, "SCREEN": 2136, "BREPLACE": 2140,
+    "CLICK": 2144, "STRARRAYFILL": 2148, "ENVIRON": 2152, "MEMREPLACE&": 2156,
+    "MEMREPLACE%": 2160, "SET.MENU": 2164, "WAITVBL": 2168, "COLDBOOT": 2172, "BMIRROR": 2176,
+    "MEMMIRROR&": 2180, "MEMMIRROR%": 2184, "MEMMIRROR3": 2188, "MEMEXG&": 2192,
+    "MEMEXG%": 2196, "BEXG": 2552, "SUPER": 2556, "PIXEL24": 2560, "PIXEL32": 2568,
+    "PIXEL16": 2576, "PIXEL15": 2584, "BAR": 2592, "PBAR": 2596, "RBAR": 2600, "PRBAR": 2604,
+    "VPBAR": 2608, "PIXEL8P": 2612, "PIXEL1M": 2616, "PIXEL8C": 2620, "PIXEL4P": 2648,
+    "PIXEL2P": 2652, "MDPOKE": 2656, "MLPOKE": 2660, "MNAM": 2664, "BCD_TO_STR": 2668,
+    "GURU": 2672, "SFILL": 2680, "QUAD": 2684, "PQUAD": 2688, "MEMMOVE": 2692, "BCOPY": 2696,
+    "CRASTER": 2700, "RC_REDRAW": 2704, "PWRITE #": 2712, "PREAD #": 2716, "CWRITE #": 2740,
+    "CREAD #": 2744, "STEXT": 2748, "P3DBAR": 2752, "KEYCLICK": 2764, "KEYREPEAT": 2768,
+    "SYSBELL": 2772, "TRIANGLE": 2776, "PTRIANGLE": 2780, "RC_CENTER": 2788, "RGB32TC": 2792,
+    "RGB24TC": 2796, "RGB16HC": 2800, "RGB15HC": 2804, "RGB24FALCON": 2808, "RGB12TT": 2812,
+    "RGB12STE": 2816, "RGB9ST": 2820, "RGB_INVERT": 2824, "HORZLINE": 2828, "VERTLINE": 2832,
+    "ASSERT": 2836, "LOCKM": 2840, "FREEM": 2844, "ZSET": 2848, "DC24TO16": 2852,
+    "DC32TO16": 2856, "MOVE16": 2860, "OB.SET_XYWH": 2868, "OB.SET_WH": 2876,
+    "OB.GET_XYWH": 2880, "OB.GET_WH": 2884, "RC_XYXY_TO_XYWH": 2888, "RC_XYWH_TO_XYXY": 2892,
+    "RC_UNION": 2896, "RC_CONSTRAIN": 2900, "STRUCT.GET%": 2904, "MEMCPY": 2932, "MEMSET": 2936,
+    "ARRAYSET!": 2940, "ARRAYSET|": 2944, "ARRAYSET&": 2948, "ARRAYSET%": 2952,
+    "ARRAYSETC": 2956, "BLKCPY": 2980, "NVDIPAL": 2984,
+}
+_INLINE_INFO: list[tuple[int, int]] = []  # (prefix length, data length) of the INLINE line just encoded
+_USER_PROC_NAMES: set[str] = set()  # lowercase PROCEDURE/FUNCTION names in the file being tokenized
+_SIMPLE_KEYWORDS.update(_NEW378_KEYWORDS)
+
+
 
 # lcp values for PRINT/LPRINT -- the only statements confirmed so far to
 # need an extra invisible marker byte (GFAPFT opcode 55, whose own display
@@ -4030,6 +4074,8 @@ def _expr_starts_string(text: str) -> bool:
 def _match_leading_keyword(body: str) -> tuple[int, int] | None:
     upper = body.upper()
     for kw in sorted(_SIMPLE_KEYWORDS, key=len, reverse=True):
+        if kw in _NEW378_KEYWORDS and kw.lower() in _USER_PROC_NAMES:
+            continue  # an older file's own procedure shares the name
         if not kw[:1].isalpha() or not kw[-1:].isalnum():
             # Punctuation-led keywords (e.g. "~EVNT_TIMER(1)", GFA's
             # direct XBIOS/GEMDOS/AES call syntax) attach directly to
@@ -4145,7 +4191,7 @@ def _scan_declared_deffn_names(lines: list[str]) -> set[str]:
     return declared
 
 
-def tokenize_source(text: str, var_order: list[str] | None = None) -> bytes:
+def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: Path | None = None) -> bytes:
     # A trailing 0x1A (Ctrl-Z) is the classic DOS/CP-M text-file EOF
     # marker, not GFA-BASIC syntax -- confirmed real: FCOMP2.LST and
     # INSTALLR.LST (a companion project's own real-world archive) both
@@ -4188,8 +4234,12 @@ def tokenize_source(text: str, var_order: list[str] | None = None) -> bytes:
             lines.pop()
     declared_arrays = _scan_declared_bare_arrays(lines)
     declared_deffn = _scan_declared_deffn_names(lines)
+    _USER_PROC_NAMES.clear()
+    _USER_PROC_NAMES.update(m.group(1).lower() for m in (re.match(r"^\s*>?\s*(?:PROCEDURE|FUNCTION)\s+([A-Za-z0-9_][A-Za-z0-9_.]*)", l, re.IGNORECASE) for l in lines) if m)
     encoded: list[bytes] = []
     select_stack: list[bool] = []
+    inline_n = 0
+    _INLINE_INFO.clear()
     for lineno, line in enumerate(lines, 1):
         # The editor's .LST loader drops blank lines (confirmed: MV2R.LST has
         # 24 blank lines and the editor-saved MV2R.GFA has exactly 24 fewer
@@ -4200,6 +4250,20 @@ def tokenize_source(text: str, var_order: list[str] | None = None) -> bytes:
             content = encode_line(line, pool, declared_arrays, declared_deffn)
         except GfaTokenizeError as exc:
             raise GfaTokenizeError(f"line {lineno}: {exc}") from exc
+        if _INLINE_INFO:
+            _pre, _len = _INLINE_INFO.pop()
+            inline_n += 1
+            if inline_dir is not None:
+                _f = Path(inline_dir) / f"code_{inline_n:03d}.inl"
+                if _f.exists():
+                    _data = _f.read_bytes()
+                    if len(_data) != _len:
+                        raise GfaTokenizeError(
+                            f"line {lineno}: {_f.name} is {len(_data)} bytes but INLINE declares {_len}"
+                        )
+                    content = content[:_pre] + _data + (b"\x00" if len(content) % 2 and (_pre + _len) % 2 else b"")
+                    if len(content) % 2:
+                        content += b"\x00"
         # SELECT on a string expression uses lcp 176 (not 48), and a CASE
         # inside it stores a lone string literal as c7 00 00 <text> 46 00
         # (confirmed on editor-saved MV2R.GFA).
@@ -4276,8 +4340,8 @@ def tokenize_source(text: str, var_order: list[str] | None = None) -> bytes:
     #                 (indices 10/11/14) aren't variables and contribute
     #                 nothing.
     TRAILING_STORAGE_SIZE = {
-        0: 8, 1: 6, 2: 4, 3: 4, 4: 6, 5: 6, 6: 6, 7: 6,
-        8: 4, 9: 1, 12: 6, 13: 6, 15: 6,
+        0: 8, 1: 6, 2: 4, 3: 1, 4: 6, 5: 6, 6: 6, 7: 6,
+        8: 2, 9: 1, 12: 6, 13: 6, 15: 6,
     }
     trailing_extra = sum(
         TRAILING_STORAGE_SIZE.get(i, 0) * group_entry_counts[i] for i in range(16)
@@ -4338,9 +4402,9 @@ def tokenize_source(text: str, var_order: list[str] | None = None) -> bytes:
     return bytes(out)
 
 
-def tokenize_file(src: Path, dest: Path, var_order: list[str] | None = None) -> int:
+def tokenize_file(src: Path, dest: Path, var_order: list[str] | None = None, inline_dir: Path | None = None) -> int:
     text = src.read_text(encoding="latin1")
-    data = tokenize_source(text, var_order)
+    data = tokenize_source(text, var_order, inline_dir)
     dest.write_bytes(data)
     return len(text.replace("\r\n", "\n").split("\n"))
 
@@ -4358,6 +4422,10 @@ def run_cli(argv: list[str] | None = None) -> int:
     parser.add_argument("--var-order", type=Path, metavar="FILE",
                         help="text file, one variable per line with its sigil (v1%%, s$, a%%(, ...): pre-seeds the per-type "
                              "name lists in that order so the compiler allocates slots in it")
+    parser.add_argument("--inline-dir", type=Path, metavar="DIR",
+                        help="embed INLINE data: the Nth INLINE statement (source order) takes its bytes from "
+                             "DIR/code_NNN.inl (code_001.inl is the first); a missing file keeps the zero fill, "
+                             "a file whose length differs from the declared length is an error")
     args = parser.parse_args(argv)
 
     if not args.input:
@@ -4370,7 +4438,7 @@ def run_cli(argv: list[str] | None = None) -> int:
         if args.var_order:
             var_order = [ln.strip() for ln in args.var_order.read_text(encoding="latin1").splitlines()
                          if ln.strip() and not ln.startswith("#")]
-        line_count = tokenize_file(args.input, output, var_order)
+        line_count = tokenize_file(args.input, output, var_order, args.inline_dir)
     except GfaTokenizeError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
