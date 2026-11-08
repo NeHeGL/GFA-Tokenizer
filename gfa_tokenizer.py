@@ -647,6 +647,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
     # across the comma, not just for one token.
     real_arg_paren_depth = 0
     real_arg_funcs: list[str] = []   # which function opened each real-argument paren
+    pstack: list = []                # every open '(' : the real-argument function name, or None
     # General "inside any function-call/grouping parens" depth counter
     # (see its own use-site docstring below).
     paren_depth = 0
@@ -1143,6 +1144,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 out.append(240 + 4)
                 push16(out, idx)
             pos = nm.end() + 1
+            pstack.append(None)
             array_open = True
             zero_filler = True
             last_was_string = False
@@ -1236,6 +1238,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             pos = nm.end() + 1
             out.append(PFT_TEXT_TO_CODE["("])
             paren_depth += 1
+            pstack.append(None)
             rstack.append(False)
             # First argument literal gets the odd-filler form, same
             # default every GFASFT call's own first argument gets --
@@ -1328,12 +1331,19 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             # aren't governed by this comma-rearm at all.)
             if matched.endswith("("):
                 paren_depth += 1
+                pstack.append(matched.upper() if matched.upper() in PFT_REAL_ARG_FUNCTIONS else None)
                 rstack.append(matched.rstrip("(").endswith("$") if matched[:1].isalpha() else None)
+            elif "(" in matched and not matched.startswith(")"):
+                pstack.append(None)       # 'LOF(#', 'EOF(#' ...: open a parenthesis without ending in '('
             elif matched.endswith("{"):
                 # memory-read braces yield a number, except CHAR{ (a string)
                 rstack.append(matched.upper().startswith("CHAR{"))
             elif matched == ")" and paren_depth > 0:
                 paren_depth -= 1
+                if pstack:
+                    pstack.pop()
+            elif matched == ")" and pstack:
+                pstack.pop()          # closes an array reference (no paren_depth tracked for it)
             if matched in (")", "}") and rstack:
                 _r = rstack.pop()
                 if _r is not None:
@@ -1552,7 +1562,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     if matched.upper() in PFT_REAL_ARG_FUNCTIONS and matched.endswith("("):
                         real_arg_paren_depth += 1
                         real_arg_funcs.append(matched.upper())
-                elif matched == "," and real_arg_paren_depth > 0 and not (real_arg_funcs and real_arg_funcs[-1] == "ROUND("):
+                elif matched == "," and pstack and pstack[-1] is not None and pstack[-1] != "ROUND(":
                     just_saw_binary_arith_op = True
                 elif matched == "," and odd_filler_pending:
                     array_open = True
@@ -1619,6 +1629,8 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             last_was_string_literal = False
             if matched_upper.endswith(("(", "{")):
                 paren_depth += 1
+            if "(" in matched_upper:
+                pstack.append(None)         # also 'LOF(#' style entries that do not end in '('
             if matched_upper.endswith(("(", "{")):
                 rstack.append(matched_upper.rstrip("(").endswith("$") if matched_upper.endswith("(") else False)
             # Same fix as the GFAPFT keyword branch above: a match
@@ -1676,6 +1688,8 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 out.append(PFT_TEXT_TO_CODE[")"])
                 pos = p2
                 paren_depth -= 1
+                if pstack:
+                    pstack.pop()
                 last_was_string = rstack.pop() if rstack else False
                 last_was_string_literal = False
                 just_saw_value = True
@@ -1782,6 +1796,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 array_open = True
                 zero_filler = True
                 rstack.append(type_ in STRING_VST_TYPES)
+                pstack.append(None)
             continue
         # This used to fall through to a "last resort: bare identifier is
         # a LABEL reference" branch here, on the theory that parse_var_ref
@@ -2396,19 +2411,20 @@ def encode_line(
     # 488 in what looks like the same per-sigil-type spacing this
     # project's other statement families use) that may cover a different
     # sigil; not guessed at here since there's no ground truth for it.
-    m = re.match(r"^\*([A-Za-z_][A-Za-z0-9_.]*)%=(.*)$", body)
+    m = re.match(r"^\*([A-Za-z_][A-Za-z0-9_.]*)([%#])=(.*)$", body)
     if m:
-        name, value_expr = m.groups()
-        idx = pool.get_or_add(2, name)
-        push16(out, 488)
+        name, _sig, value_expr = m.groups()
+        _ptype = 2 if _sig == "%" else 0
+        idx = pool.get_or_add(_ptype, name)
+        push16(out, 488 if _sig == "%" else 484)
         # Byte-form when it fits, same as every other var-ref site (see
         # tokenize_expr's own comment on this) -- confirmed here too:
         # DIR_BAUM.GFA's 'adr_name%' (pool index 9) used the byte form.
         if idx < 256:
-            out.append(224 + 2)
+            out.append(224 + _ptype)
             out.append(idx)
         else:
-            out.append(240 + 2)
+            out.append(240 + _ptype)
             push16(out, idx)
         out.append(69)
         out += tokenize_expr(value_expr, 0, len(value_expr), pool)
@@ -2867,11 +2883,12 @@ def encode_line(
         else:
             out.append(240 + ftype)
             push16(out, idx)
-        out.append(PFT_TEXT_TO_CODE["("])
-        args = m.group(3)
-        if args is not None and args.strip():
-            out += _tokenize_decl_params(args, pool)
-        out.append(PFT_TEXT_TO_CODE[")"])
+        if m.group(2) is not None:      # 'FUNCTION foo' without parentheses has none in the token stream
+            out.append(PFT_TEXT_TO_CODE["("])
+            args = m.group(3)
+            if args is not None and args.strip():
+                out += _tokenize_decl_params(args, pool)
+            out.append(PFT_TEXT_TO_CODE[")"])
         _append_comment(out, comment)
         return bytes(out)
 
@@ -2989,7 +3006,8 @@ def encode_line(
             idx = pool.get_or_add(type_, name)
             push16(out, lcp)
             push16(out, idx)
-            out += tokenize_expr(start_expr, 0, len(start_expr), pool, array_open=True)
+            out += tokenize_expr(start_expr, 0, len(start_expr), pool, array_open=True,
+                                 seed_binary_arith_op=re.match(r"^\s*-?\d+\s*$", start_expr) is not None)
             out.append(PFT_TEXT_TO_CODE["DOWNTO"])
             out += tokenize_expr(to_expr, 0, len(to_expr), pool)
             _append_comment(out, comment)
@@ -3396,10 +3414,15 @@ def encode_line(
             lcp = 1440     # CLIP OFFSET x,y
         if lcp == 472 and re.match(r"^\s*[A-Za-z_][A-Za-z0-9_.]*[#$%!&|]?\(\)\s*,", rest):
             lcp = 476      # SWAP a(),b(): whole arrays
+        _ncomma = len(_split_top_level_commas(rest.strip())) - 1 if rest.strip() else 0
         if lcp == 1028 and rest.lstrip().startswith("#"):
-            lcp = 1036     # GET #ch,rec
+            lcp = 1036 if _ncomma else 1032     # GET #ch[,rec]
         if lcp == 1040 and rest.lstrip().startswith("#"):
-            lcp = 1052     # PUT #ch,rec
+            lcp = 1052 if _ncomma else 1048     # PUT #ch[,rec]
+        elif lcp == 1040 and _ncomma == 3:
+            lcp = 1044                          # PUT x,y,a$,mode
+        if lcp == 1228 and rest.lstrip().startswith("#"):
+            lcp = 1232     # OUT #ch,...
         if lcp == 1480 and _expr_starts_string(rest):
             lcp = 1484     # DRAW "turtle commands"
         _swap_star = False
@@ -3539,7 +3562,7 @@ def encode_line(
                 # (424/428) aren't in this set -- their own real-source
                 # trigger is still unconfirmed (see _SIMPLE_KEYWORDS'
                 # own comment), left untouched rather than guessed.
-                _lm = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_.]*)\s*$", rest)
+                _lm = re.match(r"^\s*([A-Za-z0-9_][A-Za-z0-9_.]*)\s*$", rest)
                 if _lm:
                     idx = pool.get_or_add(10, _lm.group(1))
                     if idx < 256:
@@ -3867,9 +3890,9 @@ def encode_line(
     # argument, which a naive scan sees as the closing paren -- confirmed
     # real via FRGTNBTS.LST's own line of exactly that shape.
     m = None
-    head = re.match(r"^([A-Za-z_][A-Za-z0-9_.$]*)\s*(\()?", body)
+    head = re.match(r"^([A-Za-z0-9_][A-Za-z0-9_.$]*)\s*(\()?", body)
     if head and head.group(2) is None and body[head.end(1):].strip() == "":
-        m = re.match(r"^([A-Za-z_][A-Za-z0-9_.$]*)\s*(\((.*)\))?\s*$", body)
+        m = re.match(r"^([A-Za-z0-9_][A-Za-z0-9_.$]*)\s*(\((.*)\))?\s*$", body)
     elif head and head.group(2) is not None:
         depth = 0
         close = None
@@ -3891,7 +3914,7 @@ def encode_line(
                     break
             k += 1
         if close is not None and body[close + 1 :].strip() == "":
-            m = re.match(r"^([A-Za-z_][A-Za-z0-9_.$]*)\s*(\((.*)\))\s*$", body[: close + 1])
+            m = re.match(r"^([A-Za-z0-9_][A-Za-z0-9_.$]*)\s*(\((.*)\))\s*$", body[: close + 1])
     if m:
         name = m.group(1)
         ptype = 15 if name.endswith("$") else 11
@@ -4352,6 +4375,8 @@ def _expr_starts_string(text: str) -> bool:
     best = max(var_len, kw_len, sft_len)
     if best == -1:
         return False
+    if varref is not None and varref[2] and s[varref[3] : varref[3] + 1] == ")":
+        return False           # name$(): the whole array, not a string value
     if kw_len == best:
         matched = s[:kw_len]
         return matched[:1].isalpha() and matched.rstrip("(").upper().endswith("$")
@@ -4361,11 +4386,17 @@ def _expr_starts_string(text: str) -> bool:
     return varref[0] in STRING_VST_TYPES
 
 
+# Statement keywords whose own display text ends in a space take arguments (COLOR , GET , ...)
+_KEYWORDS_NEEDING_ARGS = {_n.strip() for _n in GFALCT if _n.endswith(" ")} - {"PRINT", "LPRINT", "END", "STOP", "CLS", "CLR", "RETURN"}
+
+
 def _match_leading_keyword(body: str) -> tuple[int, int] | None:
     upper = body.upper()
     for kw in sorted(_SIMPLE_KEYWORDS, key=len, reverse=True):
-        if kw in _NEW378_KEYWORDS and kw.lower() in _USER_PROC_NAMES:
-            continue  # an older file's own procedure shares the name
+        if kw.lower() in _USER_PROC_NAMES and (
+            kw in _NEW378_KEYWORDS or (upper == kw and kw in _KEYWORDS_NEEDING_ARGS)
+        ):
+            continue  # the file's own procedure shares the name (a bare keyword that needs arguments is a call)
         if not kw[:1].isalpha() or not kw[-1:].isalnum():
             # Punctuation-led keywords (e.g. "~EVNT_TIMER(1)", GFA's
             # direct XBIOS/GEMDOS/AES call syntax) attach directly to
