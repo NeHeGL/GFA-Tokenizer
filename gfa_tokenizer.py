@@ -594,6 +594,10 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
     # (',', '(', ')') so a parenthesized/argument-list boundary doesn't
     # lose track of the enclosing expression's own type.
     last_was_string = False
+    # Result type (True=string, False=numeric, None=same as contents) of each
+    # currently open '(' so ')' can restore it: after STR$(ERR) the expression
+    # is a STRING (the editor then uses the string '+', not the numeric one).
+    rstack: list = []
     # True only right after a string LITERAL specifically (not a string
     # VARIABLE) -- confirmed 2026-09-10 via COVFULL.LST vs a real
     # editor's own COVFULL9.GFA: 'LEFT$("hello",3)''s count argument
@@ -1078,6 +1082,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             pos = nm.end() + 1
             out.append(PFT_TEXT_TO_CODE["("])
             paren_depth += 1
+            rstack.append(False)
             # First argument literal gets the odd-filler form, same
             # default every GFASFT call's own first argument gets --
             # confirmed 2026-09-10 via COVFULL.LST vs COVFULL9.GFA
@@ -1151,8 +1156,16 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             # aren't governed by this comma-rearm at all.)
             if matched.endswith("("):
                 paren_depth += 1
+                rstack.append(matched.rstrip("(").endswith("$") if matched[:1].isalpha() else None)
+            elif matched.endswith("{"):
+                # memory-read braces yield a number, except CHAR{ (a string)
+                rstack.append(matched.upper().startswith("CHAR{"))
             elif matched == ")" and paren_depth > 0:
                 paren_depth -= 1
+            if matched in (")", "}") and rstack:
+                _r = rstack.pop()
+                if _r is not None:
+                    last_was_string = _r
             if op_key == "-" and not just_saw_value:
                 # Unary minus (nothing value-shaped precedes it: start of
                 # the expression, or right after another operator/'('/
@@ -1386,6 +1399,8 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             last_was_string = matched_upper.rstrip("(").endswith("$")
             last_was_string_literal = False
             paren_depth += 1
+            if matched_upper.endswith(("(", "{")):
+                rstack.append(matched_upper.rstrip("(").endswith("$") if matched_upper.endswith("(") else False)
             # Same fix as the GFAPFT keyword branch above: a match
             # ending in '(' is a function call's own OPENING paren, not
             # a produced value yet, so a '-' right after it (e.g.
@@ -1441,7 +1456,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 out.append(PFT_TEXT_TO_CODE[")"])
                 pos = p2
                 paren_depth -= 1
-                last_was_string = False
+                last_was_string = rstack.pop() if rstack else False
                 last_was_string_literal = False
                 just_saw_value = True
                 continue
@@ -1545,6 +1560,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             if is_array:
                 array_open = True
                 zero_filler = True
+                rstack.append(type_ in STRING_VST_TYPES)
             continue
         # This used to fall through to a "last resort: bare identifier is
         # a LABEL reference" branch here, on the theory that parse_var_ref
