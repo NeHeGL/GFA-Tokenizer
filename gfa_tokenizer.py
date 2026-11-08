@@ -578,6 +578,9 @@ def _encode_call_args(args: str, pool) -> bytes:
     return bytes(out)
 
 
+_NEG_INT_ARG_RE = re.compile(r"(?:\bL:|\bW:|\bMALLOC\()\s*$", re.IGNORECASE)
+
+
 def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bool = False, bare_word_is_label: bool = False, seed_binary_arith_op: bool = False, seed_force_float_literal: bool = False, assume_not_first: bool = False, seed_zero_filler: bool = True, base_off: int | None = None) -> bytes:
     out = bytearray()
     if base_off is None:
@@ -835,6 +838,27 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # all store b8 in real editor-saved files, never a packed
                 # float (2,929/2,929 RETURN 0 lines; thousands of IF a=0).
                 out.append(184)
+            elif was_binary_arith_op and base in (16, 8, 2) and not is_float and text[:pos].rstrip()[-1:] not in (',', '(', ''):
+                # Hex/octal/binary literal right after a binary operator or
+                # comparison: packed float with the base's own opcode pair
+                # (hex 219 even offset + marker / 220 odd offset, octal
+                # 215/216, binary 217/218) -- confirmed on MV2R.GFA
+                # (LPEEK(x)=&H5061636B, x+&HFFFFFDF0). A value with bit 31
+                # set is the signed negative: magnitude's packed float with
+                # the last two bytes negated.
+                _sv = value - (1 << 32) if value >= (1 << 31) else value
+                float_bytes = bytearray(double_to_gfa_float(float(abs(_sv))))
+                float_bytes[0] |= 0x80
+                if _sv < 0:
+                    _tail = (-int.from_bytes(float_bytes[6:8], "big")) & 0xFFFF
+                    float_bytes[6:8] = _tail.to_bytes(2, "big")
+                _even, _odd = {16: (219, 220), 8: (215, 216), 2: (217, 218)}[base]
+                if (base_off + len(out)) % 2 == 0:
+                    out.append(_even)
+                    out.append(0)
+                else:
+                    out.append(_odd)
+                out += float_bytes
             elif (was_binary_arith_op or (was_pending_unary_minus and was_array_open)) and base == 10:
                 # See just_saw_binary_arith_op's own docstring above:
                 # a plain literal (integer or float) right after a
@@ -1184,6 +1208,20 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # require guessing at another unconfirmed byte shape the
                 # way extending the packed-float trick would.
                 peek = parse_number(text, newpos)
+                if (
+                    peek is not None
+                    and peek[3] == 10
+                    and not peek[1]
+                    and _NEG_INT_ARG_RE.search(text, 0, pos)
+                    and text[peek[2]:end].lstrip()[:1] in (")", ",")
+                ):
+                    # Integer-typed argument slot (MALLOC(-1), L:-1, W:-1):
+                    # the editor stores the negative constant as a plain
+                    # int literal, not unary-minus + packed float.
+                    _emit_int_literal(out, base_off + len(out), 10, (-peek[0]) & 0xFFFFFFFF, 0)
+                    pos = peek[2]
+                    just_saw_value = True
+                    continue
                 if peek is not None and peek[3] == 10:
                     # Confirmed only for a plain base-10 literal ('z%=-1',
                     # 'ABS(-3.5)') -- &H/&O/&X literals fall through to
@@ -1205,6 +1243,11 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                         # takes priority here) instead of losing it.
                         array_open = True
                         zero_filler = False
+                    pos = newpos
+                elif text[newpos:end].lstrip()[:1] == "(":
+                    # Unary minus on a parenthesised expression is the plain
+                    # opcode 30 followed by the group (MV2R.GFA: -((LEN(a$)-38))).
+                    out.append(30)
                     pos = newpos
                 else:
                     # This injected '0' is a real literal token in its
@@ -1370,7 +1413,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     if real_arg_paren_depth > 0:
                         real_arg_paren_depth -= 1
                     odd_filler_pending = False
-                elif matched in ("-", "*", "/"):
+                elif matched in ("-", "*", "/", chr(92), "^"):
                     # Binary arithmetic (this '-' already fell through
                     # the unary-minus branch above, so just_saw_value was
                     # True right before it -- genuinely binary). See
@@ -3070,12 +3113,17 @@ def encode_line(
         varexpr, length_str = m.groups()
         length = int(length_str)
         push16(out, 1668)
-        out += tokenize_expr(varexpr, 0, len(varexpr), pool)
-        out.append(PFT_TEXT_TO_CODE[","])
+        # Layout confirmed against editor-saved MV2R.GFA (version 4):
+        # lcp, var ref, ',', length as an ordinary integer literal, the 46
+        # sentinel, one stale filler byte, then `length` zero bytes. The
+        # line total is even.
+        expr = f"{varexpr},{length}"
+        out += tokenize_expr(expr, 0, len(expr), pool, base_off=len(out))
         out.append(70)
+        out.append(0)
+        out += bytes(length)
         if len(out) % 2 == 1:
             out.append(0)
-        out += bytes(length)
         return bytes(out)
 
     m = _ASSIGN_RE.match(body)
@@ -4141,11 +4189,16 @@ def tokenize_source(text: str, var_order: list[str] | None = None) -> bytes:
     declared_arrays = _scan_declared_bare_arrays(lines)
     declared_deffn = _scan_declared_deffn_names(lines)
     encoded: list[bytes] = []
-    for line in lines:
+    for lineno, line in enumerate(lines, 1):
+        # The editor's .LST loader drops blank lines (confirmed: MV2R.LST has
+        # 24 blank lines and the editor-saved MV2R.GFA has exactly 24 fewer
+        # lines). Comment-only lines (' ...) are kept.
+        if not line.strip():
+            continue
         try:
             content = encode_line(line, pool, declared_arrays, declared_deffn)
         except GfaTokenizeError as exc:
-            raise GfaTokenizeError(f"line {len(encoded) + 1}: {exc}") from exc
+            raise GfaTokenizeError(f"line {lineno}: {exc}") from exc
         encoded.append(content)
     sentinel = struct.pack(">H", END_OF_PROGRAM_LCP)
     encoded.append(sentinel)

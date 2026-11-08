@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- INLINE lines now match the editor's layout (var, `,`, length as an integer literal, sentinel, zero-filled buffer); the machine code is loaded at run time by the BLOAD that follows.
+- Blank lines in the .LST are dropped, as the editor's loader does (file line counts now match).
+- Negative constants in integer-argument slots (`MALLOC(-1)`, `L:-1`) are plain integer literals.
+- Hex/octal/binary literals after an operator or comparison use the packed-float forms (`db`/`dc` etc.), including signed-negative hex.
+- `-(...)` is the unary-minus token; `\` and `^` operands keep float literals.
 Verified against ~1,280 unique real editor-saved `.gfa` files (the tokenizer's output for each line is compared byte-for-byte with what the real editor saved) and against the real 3.6TT compiler.
 
 - **Alternate keyword spellings the real editor accepts:** `ENDWHILE`, `ENDDO`, `SWITCH` / `ENDSWITCH` / `OTHERWISE`, `ENDPROC` / `ENDSUB`, `DEFSNG` / `DEFDBL`. They produce byte-identical output to the canonical keyword.
