@@ -587,6 +587,7 @@ def _encode_call_args(args: str, pool) -> bytes:
     return bytes(out)
 
 
+_LIT_THEN_OP_RE = re.compile(r"\s*(?:[-+*/^=<>\\]|(?:AND|OR|XOR|MOD|DIV|EQV|IMP)\b)", re.IGNORECASE)
 _NEG_INT_ARG_RE = re.compile(r"(?:\bL:|\bW:|\bMALLOC\()\s*$", re.IGNORECASE)
 
 
@@ -601,6 +602,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
     # (',', '(', ')') so a parenthesized/argument-list boundary doesn't
     # lose track of the enclosing expression's own type.
     last_was_string = False
+    star_addr = False   # the operand of a unary '*' (address-of) yields a number
     # Result type (True=string, False=numeric, None=same as contents) of each
     # currently open '(' so ')' can restore it: after STR$(ERR) the expression
     # is a STRING (the editor then uses the string '+', not the numeric one).
@@ -839,6 +841,14 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
         num = parse_number(text, pos)
         if num is not None:
             value, is_float, newpos, base = num
+            first_lit_op = False
+            if was_first_token and not was_binary_arith_op and not was_pending_unary_minus and _LIT_THEN_OP_RE.match(text, newpos, end):
+                first_lit_op = True
+                # A literal that starts an expression and is followed by an
+                # operator ('11-1', '5+x%', '&H4C+x%') is stored as a float,
+                # whatever the target type (confirmed with the editor's own
+                # tokenizer and real files).
+                was_binary_arith_op = True
             if value == 0 and base == 10 and not was_pending_unary_minus and (
                 was_binary_arith_op or is_float or was_force_float_literal
             ):
@@ -847,7 +857,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # all store b8 in real editor-saved files, never a packed
                 # float (2,929/2,929 RETURN 0 lines; thousands of IF a=0).
                 out.append(184)
-            elif was_binary_arith_op and base in (16, 8, 2) and not is_float and text[:pos].rstrip()[-1:] not in (',', '(', ''):
+            elif was_binary_arith_op and base in (16, 8, 2) and not is_float and (first_lit_op or text[:pos].rstrip()[-1:] not in (',', '(', '')):
                 # Hex/octal/binary literal right after a binary operator or
                 # comparison: packed float with the base's own opcode pair
                 # (hex 219 even offset + marker / 220 odd offset, octal
@@ -926,7 +936,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 float_bytes = bytearray(double_to_gfa_float(abs(value)))
                 float_bytes[0] |= 0x80
                 _neg_int = was_pending_unary_minus and not is_float
-                if not _neg_int and (base_off + len(out)) % 2 == 1:
+                if (base_off + len(out)) % 2 == 1:
                     out.append(223)
                 else:
                     out.append(221)
@@ -1205,6 +1215,14 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 _r = rstack.pop()
                 if _r is not None:
                     last_was_string = _r
+            if op_key == "*" and not just_saw_value:
+                # Unary '*' ("address of": PEEK(*a$+5)) is the two-byte
+                # function token d0 bd, not a multiply.
+                out.append(208)
+                out.append(0xBD)
+                star_addr = True
+                pos = newpos
+                continue
             if op_key == "-" and not just_saw_value:
                 # Unary minus (nothing value-shaped precedes it: start of
                 # the expression, or right after another operator/'('/
@@ -1425,6 +1443,8 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     array_open = True
                     zero_filler = False
                     just_saw_value = False
+                elif matched == "}":
+                    just_saw_value = True       # BYTE{x}*256: a multiply, not address-of
                 elif matched == ")":
                     # A closing paren completes a value (grouped
                     # expression or function-call result) -- a '-' right
@@ -1597,7 +1617,8 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 just_saw_value = True
                 continue
             idx = pool.get_or_add(type_, name)
-            last_was_string = type_ in STRING_VST_TYPES
+            last_was_string = type_ in STRING_VST_TYPES and not star_addr
+            star_addr = False
             last_was_string_literal = False
             just_saw_value = True
             if odd_filler_pending:
@@ -2383,7 +2404,7 @@ def encode_line(
     if m:
         value_expr = m.group(1)
         push16(out, 68)
-        out += tokenize_expr(value_expr, 0, len(value_expr), pool)
+        out += tokenize_expr(value_expr, 0, len(value_expr), pool, seed_force_float_literal=True)
         _append_comment(out, comment)
         return bytes(out)
 
@@ -2713,8 +2734,12 @@ def encode_line(
         # automatically -- storing it with the sigil already attached
         # doubles it up on decode ("name$" -> "name$$").
         idx = pool.get_or_add(ftype, fname[:-1] if ftype == 15 else fname)
-        out.append(240 + ftype)
-        push16(out, idx)
+        if idx < 256:
+            out.append(224 + ftype)      # byte-sized index form, as the editor writes it
+            out.append(idx)
+        else:
+            out.append(240 + ftype)
+            push16(out, idx)
         args = m.group(3)
         if args is not None:
             out.append(PFT_TEXT_TO_CODE["("])
@@ -3063,8 +3088,8 @@ def encode_line(
                 push16(out, lcp)
                 push16(out, idx)
                 rhs = let_rest[am.end() :]
-                bare_int_lit = _try_bare_int_literal_rhs(rhs)
-                out += bare_int_lit if bare_int_lit is not None else tokenize_expr(rhs, 0, len(rhs), pool)
+                bare_int_lit = None if type_ in (0, 3) else _try_bare_int_literal_rhs(rhs)
+                out += bare_int_lit if bare_int_lit is not None else tokenize_expr(rhs, 0, len(rhs), pool, seed_force_float_literal=type_ in (0, 3))
                 _append_comment(out, comment)
                 return bytes(out)
 
@@ -3162,8 +3187,8 @@ def encode_line(
             push16(out, lcp)
             push16(out, idx)
             rhs = body[m.end() :]
-            bare_int_lit = _try_bare_int_literal_rhs(rhs)
-            out += bare_int_lit if bare_int_lit is not None else tokenize_expr(rhs, 0, len(rhs), pool)
+            bare_int_lit = None if type_ in (0, 3) else _try_bare_int_literal_rhs(rhs)
+            out += bare_int_lit if bare_int_lit is not None else tokenize_expr(rhs, 0, len(rhs), pool, seed_force_float_literal=type_ in (0, 3))
             _append_comment(out, comment)
             return bytes(out)
 
@@ -3204,6 +3229,8 @@ def encode_line(
             # real lcp values are still unconfirmed -- left as the
             # generic 844 rather than guessed.
             lcp = 848
+        if lcp == 588 and rest.lstrip().startswith("#"):
+            lcp = 592      # PRINT #ch,...: its own lcp, items without the numeric marker
         if lcp == 860 and len(_split_top_level_commas(rest.strip())) == 4:
             # VDISYS has multiple lcp forms depending on argument count
             # (the companion GFA Decompiler project's own disassembled
@@ -4217,7 +4244,8 @@ def _scan_declared_deffn_names(lines: list[str]) -> set[str]:
     return declared
 
 
-def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: Path | None = None) -> bytes:
+def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: Path | None = None,
+                    pool_seed: list[tuple[int, str]] | None = None) -> bytes:
     # A trailing 0x1A (Ctrl-Z) is the classic DOS/CP-M text-file EOF
     # marker, not GFA-BASIC syntax -- confirmed real: FCOMP2.LST and
     # INSTALLR.LST (a companion project's own real-world archive) both
@@ -4233,6 +4261,8 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
     # Optional variable-table pre-seed (--var-order): the compiler allocates a5 slots by type group and, inside a group, by the
     # order of the editor's name list.  A program whose original author's table order differs from the text order (variables
     # typed and later deleted leave holes) can only be rebuilt byte-for-byte if the lists are seeded the same way.
+    for _t, _n in pool_seed or ():   # diagnostic: (group, name) pairs in a known order
+        pool.get_or_add(_t, _n)
     for entry in var_order or ():
         ref = parse_var_ref(entry, 0)
         if ref is None:
