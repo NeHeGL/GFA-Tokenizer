@@ -198,6 +198,9 @@ PFT_REAL_ARG_FUNCTIONS = {
 # other statement type between the array declarations and here was
 # independently confirmed clean first).
 
+# PRINT items that are cursor/format directives, not values: no numeric marker.
+_PRINT_FORMAT_FUNCS = ("AT(", "TAB(", "SPC(")
+
 PFT_CODE_OVERRIDE: dict[str, int] = {
     # LEFT$(/RIGHT$(/MID$( are chosen by argument count in _function_opcode.
 }
@@ -3190,7 +3193,7 @@ def encode_line(
                     if chunk in (",", ";"):
                         out += tokenize_expr(chunk, 0, len(chunk), pool)
                     elif chunk.strip():
-                        if not _expr_starts_string(chunk):
+                        if not _expr_starts_string(chunk) and not chunk.lstrip().upper().startswith(_PRINT_FORMAT_FUNCS):
                             out.append(55)
                         # A USING-formatted numeric item's own literal
                         # uses the no-marker pft 223 packed-float form,

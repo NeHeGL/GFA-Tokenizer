@@ -14,6 +14,7 @@ Verified against ~1,280 unique real editor-saved `.gfa` files (the tokenizer's o
 - **Number literals are now word-aligned exactly like the editor.** The editor places every 4-byte integer and 8-byte packed-float payload on an even offset: an integer at an even offset is `c9`+filler, at an odd offset the plain `c8`; a packed float is `dd`+marker or `df` likewise. This replaces a pile of per-context guesses with the one rule that explains them. 264,039 more real lines now match exactly, none worse.
 - **Fixed: string results of function calls and array elements** now keep their string type after the closing `)`/`}` (`STR$(ERR)+" x"`, `a$(i)+b$`, `CHAR{V:x$}+c$`). We used the numeric `+` and comparison opcodes there; the editor uses the string ones. 20,982 more real lines now match exactly, none worse.
 - **Opcode families chosen by argument count like the editor:** `LEFT$(`/`RIGHT$(` (1 arg vs 2), `MID$(` (2 vs 3), `INSTR(`/`RINSTR(` (3-argument form depends on whether the first argument is a string). 6,341 more real lines match exactly, none worse.
+- **Fixed: `PRINT AT(..)`, `TAB(..)`, `SPC(..)`** no longer get the numeric-item marker byte the editor only writes before value items. 3,629 more real lines match exactly, none worse.
 - Net effect on the real-file comparison: 891 lines that previously differed from the editor now match exactly, with no line getting worse.
 
 ## Planned
