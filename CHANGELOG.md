@@ -1,0 +1,15 @@
+# What's new
+
+## Unreleased
+
+Verified against ~1,280 unique real editor-saved `.gfa` files (the tokenizer's output for each line is compared byte-for-byte with what the real editor saved) and against the real 3.6TT compiler.
+
+- **Alternate keyword spellings the real editor accepts:** `ENDWHILE`, `ENDDO`, `SWITCH` / `ENDSWITCH` / `OTHERWISE`, `ENDPROC` / `ENDSUB`, `DEFSNG` / `DEFDBL`. They produce byte-identical output to the canonical keyword.
+- **New assignment targets:** `OB_SPEC(tree,obj)=value`, `ADDRIN(n)=value`, `ADDROUT(n)=value`.
+- **Function opcodes now chosen like the editor:** `HEX$(`, `OCT$(`, `BIN$(`, `ROUND(`, `INPUT$(` and `STR$(` select their opcode by argument count; `STRING$(` by the type of its second argument (string variables and functions, not only literals).
+- **Known limitations resolved:** the four bytes after the lcp on `IF`/`FOR`/`NEXT`/`WHILE` headers are stale in-memory partner-line addresses the editor rebuilds on load (zero-fill is correct); the duplicate-opcode list (`MIN(`, `MAX(`, `AT(`, ...) is settled, since the editor's own table holds a single code for each.
+- Net effect on the real-file comparison: 891 lines that previously differed from the editor now match exactly, with no line getting worse.
+
+## Planned
+
+- Full GFA-BASIC 3.78 (GBE) command set: 273 additional commands, same token format.

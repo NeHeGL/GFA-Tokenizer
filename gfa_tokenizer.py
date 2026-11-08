@@ -197,6 +197,13 @@ PFT_REAL_ARG_FUNCTIONS = {
 # Run and Compile. Isolated to this exact line via bisection (every
 # other statement type between the array declarations and here was
 # independently confirmed clean first).
+# Display text -> (first opcode, max extra offset): the opcode is
+# first + min(nargs-1, max extra). Verified against ~1,950 real files.
+_ARGCOUNT_PFT: dict[str, tuple[int, int]] = {
+    "HEX$(": (193, 1), "OCT$(": (195, 1), "BIN$(": (115, 1),
+    "ROUND(": (112, 1), "INPUT$(": (94, 1), "STR$(": (190, 2),
+}
+
 PFT_CODE_OVERRIDE: dict[str, int] = {
     "LEFT$(": 59,
     "RIGHT$(": 61,
@@ -1180,10 +1187,10 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     p += 1
                 inner = text[newpos:p - 1]
                 inner_parts = _split_top_level_commas(inner)
-                is_str_2nd = len(inner_parts) > 1 and inner_parts[1].strip().startswith('"')
+                is_str_2nd = len(inner_parts) > 1 and _expr_starts_string(inner_parts[1])
                 out.append(130 if is_str_2nd else 129)
             else:
-                out.append(PFT_CODE_OVERRIDE.get(matched.upper(), code))
+                out.append(_function_opcode(matched, text, newpos, end, code))
                 if matched.upper() in ("L:", "W:"):
                     # Size-cast markers for GEMDOS/XBIOS/BIOS call args
                     # (confirmed real syntax, GFA_BASIC_Version_3_
@@ -1753,6 +1760,52 @@ def _split_trailing_comment(text: str) -> tuple[str, str | None]:
     return text, None
 
 
+# Alternate spellings the real 3.6 editor accepts. Found by decoding the
+# editor's own keyword table (GFABASIC.PRG 3.6TE, file offset 0x1113a):
+# each alias has its own table entry carrying the SAME lcp as the
+# canonical keyword, so it tokenizes to byte-identical output and the
+# editor lists it back under the canonical name.
+_KEYWORD_ALIASES = {
+    "ENDWHILE": "WEND", "ENDDO": "LOOP", "SWITCH": "SELECT",
+    "ENDSWITCH": "ENDSELECT", "OTHERWISE": "DEFAULT",
+    "ENDPROC": "RETURN", "ENDSUB": "RETURN",
+    "DEFSNG": "DEFFLT", "DEFDBL": "DEFFLT",
+}
+_KEYWORD_ALIAS_RE = re.compile(
+    r"^(" + "|".join(_KEYWORD_ALIASES) + r")(?![A-Za-z0-9_$%&!#|.(])", re.IGNORECASE
+)
+
+
+def _function_opcode(matched: str, text: str, newpos: int, end: int, code: int) -> int:
+    """Opcode for a matched function keyword. Most take the table's code
+    (or PFT_CODE_OVERRIDE's); the _ARGCOUNT_PFT family picks by argument
+    count (mined from ~1,950 real editor-saved files: HEX$(x)=193 but
+    HEX$(x,n)=194; STR$ 190/191/192 for 1/2/3 args). The editor's own text
+    table holds only the first code; the rest is chosen after parsing."""
+    key = matched.upper()
+    spec = _ARGCOUNT_PFT.get(key)
+    if spec is None:
+        return PFT_CODE_OVERRIDE.get(key, code)
+    depth = 1
+    p = newpos
+    while p < end and depth > 0:
+        if text[p] == "(":
+            depth += 1
+        elif text[p] == ")":
+            depth -= 1
+        p += 1
+    nargs = len(_split_top_level_commas(text[newpos:p - 1]))
+    base, maxextra = spec
+    return base + min(max(nargs - 1, 0), maxextra)
+
+
+def _normalize_keyword_alias(stripped: str) -> str:
+    m = _KEYWORD_ALIAS_RE.match(stripped)
+    if not m:
+        return stripped
+    return _KEYWORD_ALIASES[m.group(1).upper()] + stripped[m.end():]
+
+
 def encode_line(
     text: str,
     pool: IdentPool,
@@ -1779,6 +1832,7 @@ def encode_line(
     _CURRENT_DECLARED_ARRAYS = frozenset(declared_arrays)
     _CURRENT_DECLARED_DEFFN = frozenset(declared_deffn)
     stripped = text.strip()
+    stripped = _normalize_keyword_alias(stripped)
     body = stripped
     comment: tuple[int, str] | None = None
     if not (
@@ -2069,11 +2123,11 @@ def encode_line(
     # here; a real expression RHS (e.g. 'BCLR(OB_STATE(tree,obj),0)')
     # goes through tokenize_expr's normal function-call path regardless
     # of this flag, so it isn't affected.
-    m = re.match(r"^(OB_NEXT|OB_HEAD|OB_TAIL|OB_TYPE|OB_FLAGS|OB_STATE|OB_X|OB_Y|OB_W|OB_H)\((.+)\)=(.+)$", body, re.IGNORECASE)
+    m = re.match(r"^(OB_NEXT|OB_HEAD|OB_TAIL|OB_TYPE|OB_FLAGS|OB_STATE|OB_SPEC|OB_X|OB_Y|OB_W|OB_H)\((.+)\)=(.+)$", body, re.IGNORECASE)
     if m:
         kw, args_expr, value_expr = m.group(1).upper(), m.group(2), m.group(3)
         lcp = {"OB_NEXT": 968, "OB_HEAD": 972, "OB_TAIL": 976, "OB_TYPE": 980,
-               "OB_FLAGS": 984, "OB_STATE": 988, "OB_X": 996, "OB_Y": 1000,
+               "OB_FLAGS": 984, "OB_STATE": 988, "OB_SPEC": 992, "OB_X": 996, "OB_Y": 1000,
                "OB_W": 1004, "OB_H": 1008}[kw]
         push16(out, lcp)
         out += tokenize_expr(args_expr, 0, len(args_expr), pool)
@@ -2712,7 +2766,7 @@ def encode_line(
     # odd-filler array_open default as any array assignment; the value
     # is a plain expression, no special treatment.
     m = re.match(
-        r"^(CONTRL|INTIN|INTOUT|PTSIN|PTSOUT|GCONTRL|GINTIN|GINTOUT)\((.*?)\)\s*=(.*)$",
+        r"^(CONTRL|INTIN|INTOUT|PTSIN|PTSOUT|GCONTRL|GINTIN|GINTOUT|ADDRIN|ADDROUT)\((.*?)\)\s*=(.*)$",
         body, re.IGNORECASE,
     )
     if m:
@@ -3856,6 +3910,7 @@ _BUILTIN_BARE_ARRAYS = {
 _VDI_ARRAY_ASSIGN_LCP = {
     "PTSIN": 880, "PTSOUT": 884, "INTIN": 888, "INTOUT": 892,
     "GINTIN": 904, "GINTOUT": 908, "CONTRL": 912, "GCONTRL": 916,
+    "ADDRIN": 896, "ADDROUT": 900,  # lcps read from the 3.6TE editor's own keyword table
 }
 
 
