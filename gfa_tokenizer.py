@@ -589,7 +589,7 @@ def _encode_call_args(args: str, pool, base: int | None = None) -> bytes:
     return bytes(out)
 
 
-_LIT_THEN_OP_RE = re.compile(r"\s*(?:[-+*/^=<>\\]|(?:AND|OR|XOR|MOD|DIV|EQV|IMP)\b)", re.IGNORECASE)
+_LIT_THEN_OP_RE = re.compile(r"\s*(?:[-+*/^=<>;\\]|(?:AND|OR|XOR|MOD|DIV|EQV|IMP)\b)", re.IGNORECASE)
 _BRACE_FIRST = False   # tokenizing the address of a memory-write statement CARD{addr}=...
 _CASE_MODE = False   # encoding a CASE line: short string literals use the 4-byte form
 _NEG_INT_ARG_RE = re.compile(r"(?:\bL:|\bW:|\bMALLOC\(|\b(?:XBIOS|GEMDOS|BIOS)\((?:[^()]*,)?)\s*$", re.IGNORECASE)
@@ -868,7 +868,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # the address inside BYTE{...}/CARD{...}/{...} is stored as a float
                 first_lit_op = True
                 was_binary_arith_op = True
-            if not was_binary_arith_op and not was_pending_unary_minus and _LIT_THEN_OP_RE.match(text, newpos, end):
+            if not was_pending_unary_minus and _LIT_THEN_OP_RE.match(text, newpos, end):
                 first_lit_op = True
                 # A literal that starts an expression and is followed by an
                 # operator ('11-1', '5+x%', '&H4C+x%') is stored as a float,
@@ -1350,8 +1350,8 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     peek is not None
                     and peek[3] == 10
                     and not peek[1]
-                    and _NEG_INT_ARG_RE.search(text, 0, pos)
-                    and text[peek[2]:end].lstrip()[:1] in (")", ",")
+                    and (_NEG_INT_ARG_RE.search(text, 0, pos) or (_CALL_ARG_MODE and paren_depth == 0))
+                    and text[peek[2]:end].lstrip()[:1] in (")", ",", "")
                 ):
                     # Integer-typed argument slot (MALLOC(-1), L:-1, W:-1):
                     # the editor stores the negative constant as a plain
@@ -1382,9 +1382,12 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                         array_open = True
                         zero_filler = False
                     pos = newpos
-                elif text[newpos:end].lstrip()[:1] == "(":
-                    # Unary minus on a parenthesised expression is the plain
-                    # opcode 30 followed by the group (MV2R.GFA: -((LEN(a$)-38))).
+                elif True:
+                    # Unary minus on anything but a plain decimal literal (a
+                    # variable, a call, a parenthesised group) is the plain
+                    # opcode 30 followed by the operand -- what the editor's
+                    # own tokenizer writes (MV2R.GFA: -((LEN(a$)-38)), '-y%').
+                    # The older '0 - operand' rewrite below is no longer used.
                     out.append(30)
                     pos = newpos
                 else:
@@ -1502,7 +1505,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     # FIX(-3.7); by inspection this affects EVERY
                     # function call whose first argument is a negative
                     # literal, not just these two).
-                    just_saw_value = (op_key not in WORD_OPERATORS) and not matched.endswith("(")
+                    just_saw_value = (op_key not in WORD_OPERATORS) and not matched.endswith(("(", "{"))
                     # Same pft-223 rule as AMBIGUOUS_OP_CODES' operators
                     # (see just_saw_binary_arith_op's own docstring) --
                     # confirmed 2026-09-10 via COVFULL.LST vs a real
@@ -1598,7 +1601,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             # 2026-09-10 via COVFULL.LST vs COVFULL9.GFA. A bare
             # GFASFT constant with no arguments at all (e.g. CRSLIN,
             # MOUSEX, no trailing '(') genuinely has produced a value.
-            just_saw_value = not matched_upper.endswith("(")
+            just_saw_value = not matched_upper.endswith(("(", "{"))
             if matched_upper == "EVNT_MULTI(":
                 # EVNT_MULTI(mode,15 leading literal/var-ref args,addr%,
                 # timeout) -- only the very LAST argument gets the
@@ -2895,7 +2898,11 @@ def encode_line(
             # real GFA-BASIC editor's own tokenized 'FOR i%=1 TO 3': the
             # start value (1) uses the odd form, the TO value (3) doesn't
             # -- so only start_expr is seeded, not to_expr/step_expr.
-            out += tokenize_expr(start_expr, 0, len(start_expr), pool, array_open=True)
+            if re.match(r"^\s*-\d+\s*$", start_expr):
+                # a negative integer start value is a plain integer constant
+                _emit_int_literal(out, len(out), 10, int(start_expr) & 0xFFFFFFFF, 0)
+            else:
+                out += tokenize_expr(start_expr, 0, len(start_expr), pool, array_open=True)
             out.append(PFT_TEXT_TO_CODE["TO"])
             # TO's own value uses pft 223 (the same "right after a binary
             # operator" form -- see just_saw_binary_arith_op's own
@@ -3350,6 +3357,13 @@ def encode_line(
             lcp = 848
         if lcp == 588 and rest.lstrip().startswith("#"):
             lcp = 592      # PRINT #ch,...: its own lcp, items without the numeric marker
+        _swap_star = False
+        if lcp == 472 and rest.lstrip().startswith("*"):
+            lcp = 480      # SWAP *ptr,...: its own lcp, and the '*' is a plain 0x07
+            rest = rest.lstrip()[1:]
+            _swap_star = True
+        if lcp == 556 and len(_split_top_level_commas(rest.strip())) == 2:
+            lcp = 568      # MENU n,item
         if lcp == 860 and not rest.strip():
             lcp = 856      # bare VDISYS
         if lcp == 416 and not rest.strip():
@@ -3391,6 +3405,8 @@ def encode_line(
         push16(out, lcp)
         if lcp in HEADER_SKIP4_LCP:
             out += b"\x00\x00\x00\x00"
+        if _swap_star:
+            out.append(7)
         if rest.strip():
             if lcp in PRINT_LCPS or (lcp == 592 and re.match(r"^\s*#[^,]*,", rest)):
                 if lcp == 592:
@@ -3429,6 +3445,11 @@ def encode_line(
                     if chunk in (",", ";"):
                         out += tokenize_expr(chunk, 0, len(chunk), pool)
                     elif chunk.strip():
+                        _um = re.match(r"^\s*USING\s+(.*)$", chunk, re.IGNORECASE)
+                        if _um:
+                            out.append(163)       # USING in the middle of the list: no marker
+                            out += tokenize_expr(_um.group(1), 0, len(_um.group(1)), pool)
+                            continue
                         if not _expr_starts_string(chunk) and not chunk.lstrip().upper().startswith(_PRINT_FORMAT_FUNCS):
                             out.append(55)
                         # A USING-formatted numeric item's own literal
