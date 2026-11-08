@@ -608,6 +608,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
     last_was_string = False
     star_addr = False   # the operand of a unary '*' (address-of) yields a number
     fn_pending = False  # the previous token was FN: the next name is a function reference
+    c_pending = False   # the previous token was C: (machine-code call): next is a scalar variable then ( args )
     # Result type (True=string, False=numeric, None=same as contents) of each
     # currently open '(' so ')' can restore it: after STR$(ERR) the expression
     # is a STRING (the editor then uses the string '+', not the numeric one).
@@ -784,6 +785,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
         was_binary_arith_op, just_saw_binary_arith_op = just_saw_binary_arith_op, False
         was_first_token, seen_any_token = not seen_any_token, True
         was_fn, fn_pending = fn_pending, False
+        was_c, c_pending = c_pending, False
         if c == "@":
             # '@name(args)' / '@name' direct PROCEDURE/FUNCTION call
             # syntax used INSIDE an expression (e.g. 'a%=@myfunc(5)'),
@@ -866,7 +868,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # the address inside BYTE{...}/CARD{...}/{...} is stored as a float
                 first_lit_op = True
                 was_binary_arith_op = True
-            if was_first_token and not was_binary_arith_op and not was_pending_unary_minus and _LIT_THEN_OP_RE.match(text, newpos, end):
+            if not was_binary_arith_op and not was_pending_unary_minus and _LIT_THEN_OP_RE.match(text, newpos, end):
                 first_lit_op = True
                 # A literal that starts an expression and is followed by an
                 # operator ('11-1', '5+x%', '&H4C+x%') is stored as a float,
@@ -1124,6 +1126,37 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             last_was_string_literal = False
             just_saw_value = True
             continue
+        if was_c:
+            cm = re.match(r"([A-Za-z_][A-Za-z0-9_.]*)([#$%!&|])?", text[pos:end])
+            if cm:
+                ctype = SUFFIX_TO_TYPE[cm.group(2)] if cm.group(2) else 0
+                idx = pool.get_or_add(ctype, cm.group(1))
+                if idx < 256:
+                    out.append(224 + ctype)
+                    out.append(idx)
+                else:
+                    out.append(240 + ctype)
+                    push16(out, idx)
+                pos += cm.end()
+                if pos < end and text[pos] == "(":
+                    depth = 1
+                    close = pos + 1
+                    while close < end and depth > 0:
+                        if text[close] == "(":
+                            depth += 1
+                        elif text[close] == ")":
+                            depth -= 1
+                        close += 1
+                    cargs = text[pos + 1 : close - 1]
+                    out.append(_CALL_STRING_OPEN)      # the call's '(' is 9d
+                    if cargs.strip():
+                        out += tokenize_expr(cargs, 0, len(cargs), pool, base_off=base_off + len(out))
+                    out.append(PFT_TEXT_TO_CODE[")"])
+                    pos = close
+                last_was_string = False
+                last_was_string_literal = False
+                just_saw_value = True
+                continue
         if was_fn:
             # 'FN name[(args)]': the name is a function-group (14, or 15 for
             # a trailing '$') reference, whether it was declared with DEFFN
@@ -1544,6 +1577,8 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             matched_upper = matched.upper()
             if matched_upper == "V:":
                 star_addr = True      # V:name yields an address (a number)
+            if matched_upper == "C:":
+                c_pending = True
             if code > 255:
                 out.append(code >> 8)
                 out.append(code & 255)
@@ -2365,7 +2400,8 @@ def encode_line(
         args_expr, value_expr = m.groups()
         push16(out, 1220)
         out += tokenize_expr(args_expr, 0, len(args_expr), pool)
-        out.append(PFT_TEXT_TO_CODE[")="])
+        out.append(PFT_TEXT_TO_CODE[")"])     # the editor writes ')' then '=' (0x45), not the combined token
+        out.append(69)
         out += tokenize_expr(value_expr, 0, len(value_expr), pool)
         _append_comment(out, comment)
         return bytes(out)
@@ -2697,10 +2733,11 @@ def encode_line(
             # ordinary generic tokens, then a plain ')' token -- same
             # tail shape DEFFN's with-params form uses above, just no
             # trailing '=' (this is a statement, not an assignment).
-            out.append(PFT_TEXT_TO_CODE["("])
             if args.strip():
-                out += tokenize_expr(args, 0, len(args), pool)
-            out.append(PFT_TEXT_TO_CODE[")"])
+                out += _encode_call_args(args, pool)
+            else:
+                out.append(PFT_TEXT_TO_CODE["("])
+                out.append(PFT_TEXT_TO_CODE[")"])
         _append_comment(out, comment)
         return bytes(out)
 
@@ -2890,8 +2927,7 @@ def encode_line(
                 step_stripped = step_expr.strip()
                 step_num_m = re.match(r"^-?\d+$", step_stripped)
                 if step_num_m:
-                    out.append(200)
-                    push32(out, int(step_stripped) & 0xFFFFFFFF)
+                    _emit_int_literal(out, len(out), 10, int(step_stripped) & 0xFFFFFFFF, 0)
                 else:
                     out += tokenize_expr(step_expr, 0, len(step_expr), pool)
             _append_comment(out, comment)
@@ -3314,6 +3350,12 @@ def encode_line(
             lcp = 848
         if lcp == 588 and rest.lstrip().startswith("#"):
             lcp = 592      # PRINT #ch,...: its own lcp, items without the numeric marker
+        if lcp == 860 and not rest.strip():
+            lcp = 856      # bare VDISYS
+        if lcp == 416 and not rest.strip():
+            lcp = 412      # bare RESERVE
+        if lcp == 1472 and rest.lstrip().startswith("#"):
+            lcp = 1476     # INPUT #ch,...
         if lcp == 872 and rest.strip():
             lcp = 876      # GEMSYS with an argument; bare GEMSYS is 872
         if lcp == 860 and len(_split_top_level_commas(rest.strip())) == 3:
