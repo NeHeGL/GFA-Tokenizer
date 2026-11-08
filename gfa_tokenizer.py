@@ -573,22 +573,26 @@ _CALL_STRING_OPEN = 0x9D
 _CALL_STRING_COMMA = 0x9C
 
 
-def _encode_call_args(args: str, pool) -> bytes:
+def _encode_call_args(args: str, pool, base: int | None = None) -> bytes:
     global _CALL_ARG_MODE
+    _prev_mode = _CALL_ARG_MODE
     out = bytearray()
     out.append(_CALL_STRING_OPEN if _expr_starts_string(args) else PFT_TEXT_TO_CODE["("])
     _CALL_ARG_MODE = True
     try:
         # +1: the '(' just appended to this local buffer is not yet in the line
-        out += tokenize_expr(args, 0, len(args), pool, base_off=(len(_LINE_OUT) if _LINE_OUT is not None else 0) + 1)
+        out += tokenize_expr(args, 0, len(args), pool,
+                             base_off=(base if base is not None else (len(_LINE_OUT) if _LINE_OUT is not None else 0)) + 1)
     finally:
-        _CALL_ARG_MODE = False
+        _CALL_ARG_MODE = _prev_mode     # nested calls must not switch the outer one off
     out.append(PFT_TEXT_TO_CODE[")"])
     return bytes(out)
 
 
 _LIT_THEN_OP_RE = re.compile(r"\s*(?:[-+*/^=<>\\]|(?:AND|OR|XOR|MOD|DIV|EQV|IMP)\b)", re.IGNORECASE)
-_NEG_INT_ARG_RE = re.compile(r"(?:\bL:|\bW:|\bMALLOC\()\s*$", re.IGNORECASE)
+_BRACE_FIRST = False   # tokenizing the address of a memory-write statement CARD{addr}=...
+_CASE_MODE = False   # encoding a CASE line: short string literals use the 4-byte form
+_NEG_INT_ARG_RE = re.compile(r"(?:\bL:|\bW:|\bMALLOC\(|\b(?:XBIOS|GEMDOS|BIOS)\((?:[^()]*,)?)\s*$", re.IGNORECASE)
 
 
 def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bool = False, bare_word_is_label: bool = False, seed_binary_arith_op: bool = False, seed_force_float_literal: bool = False, assume_not_first: bool = False, seed_zero_filler: bool = True, base_off: int | None = None) -> bytes:
@@ -603,6 +607,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
     # lose track of the enclosing expression's own type.
     last_was_string = False
     star_addr = False   # the operand of a unary '*' (address-of) yields a number
+    fn_pending = False  # the previous token was FN: the next name is a function reference
     # Result type (True=string, False=numeric, None=same as contents) of each
     # currently open '(' so ')' can restore it: after STR$(ERR) the expression
     # is a STRING (the editor then uses the string '+', not the numeric one).
@@ -625,6 +630,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
     # comma handler below needs to know it's still "inside" the call
     # across the comma, not just for one token.
     real_arg_paren_depth = 0
+    real_arg_funcs: list[str] = []   # which function opened each real-argument paren
     # General "inside any function-call/grouping parens" depth counter
     # (see its own use-site docstring below).
     paren_depth = 0
@@ -777,6 +783,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
         was_force_float_literal, force_float_literal = force_float_literal, False
         was_binary_arith_op, just_saw_binary_arith_op = just_saw_binary_arith_op, False
         was_first_token, seen_any_token = not seen_any_token, True
+        was_fn, fn_pending = fn_pending, False
         if c == "@":
             # '@name(args)' / '@name' direct PROCEDURE/FUNCTION call
             # syntax used INSIDE an expression (e.g. 'a%=@myfunc(5)'),
@@ -815,10 +822,11 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                             depth -= 1
                         close += 1
                     args = text[pos + 1 : close - 1]
-                    out.append(PFT_TEXT_TO_CODE["("])
                     if args.strip():
-                        out += tokenize_expr(args, 0, len(args), pool, base_off=base_off + len(out))
-                    out.append(PFT_TEXT_TO_CODE[")"])
+                        out += _encode_call_args(args, pool, base_off + len(out))
+                    else:
+                        out.append(PFT_TEXT_TO_CODE["("])
+                        out.append(PFT_TEXT_TO_CODE[")"])
                     pos = close
                 last_was_string = ftype == 15
                 last_was_string_literal = False
@@ -830,9 +838,19 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 close = end
             s = text[pos + 1 : close]
             raw = s.encode("latin1", errors="replace")
-            out.append(222)
-            out.append(len(raw))
-            out += raw
+            if _CASE_MODE and len(raw) <= 4:
+                # CASE "abc": up to 4 characters stored right-justified in a
+                # 4-byte field (198, or 199 + filler at an even offset)
+                if (base_off + len(out)) % 2 == 0:
+                    out.append(199)
+                    out.append(0)
+                else:
+                    out.append(198)
+                out += raw.rjust(4, b"\x00")
+            else:
+                out.append(222)
+                out.append(len(raw))
+                out += raw
             pos = close + 1
             last_was_string = True
             last_was_string_literal = True
@@ -842,6 +860,12 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
         if num is not None:
             value, is_float, newpos, base = num
             first_lit_op = False
+            if not is_float and not was_pending_unary_minus and (
+                (was_first_token and _BRACE_FIRST) or text[:pos].rstrip().endswith("{")
+            ):
+                # the address inside BYTE{...}/CARD{...}/{...} is stored as a float
+                first_lit_op = True
+                was_binary_arith_op = True
             if was_first_token and not was_binary_arith_op and not was_pending_unary_minus and _LIT_THEN_OP_RE.match(text, newpos, end):
                 first_lit_op = True
                 # A literal that starts an expression and is followed by an
@@ -1100,6 +1124,42 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             last_was_string_literal = False
             just_saw_value = True
             continue
+        if was_fn:
+            # 'FN name[(args)]': the name is a function-group (14, or 15 for
+            # a trailing '$') reference, whether it was declared with DEFFN
+            # or FUNCTION; arguments follow the procedure-call rules.
+            fm = re.match(r"[A-Za-z_][A-Za-z0-9_.]*\$?", text[pos:end])
+            if fm:
+                fname = fm.group(0)
+                ftype = 15 if fname.endswith("$") else 14
+                idx = pool.get_or_add(ftype, fname[:-1] if ftype == 15 else fname)
+                if idx < 256:
+                    out.append(224 + ftype)
+                    out.append(idx)
+                else:
+                    out.append(240 + ftype)
+                    push16(out, idx)
+                pos += fm.end()
+                if pos < end and text[pos] == "(":
+                    depth = 1
+                    close = pos + 1
+                    while close < end and depth > 0:
+                        if text[close] == "(":
+                            depth += 1
+                        elif text[close] == ")":
+                            depth -= 1
+                        close += 1
+                    fargs = text[pos + 1 : close - 1]
+                    if fargs.strip():
+                        out += _encode_call_args(fargs, pool, base_off + len(out))
+                    else:
+                        out.append(PFT_TEXT_TO_CODE["("])
+                        out.append(PFT_TEXT_TO_CODE[")"])
+                    pos = close
+                last_was_string = ftype == 15
+                last_was_string_literal = False
+                just_saw_value = True
+                continue
         # Same idea as the declared-array check just above, but for a
         # bare 'name(' that's a KNOWN DEFFN-declared function -- without
         # this, calling a DEFFN'd function from anywhere other than its
@@ -1185,6 +1245,13 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 code = PFT_TEXT_TO_CODE[matched]
                 newpos = pos + 1
             op_key = matched.upper() if matched[:1].isalpha() else matched
+            if op_key == "FN":
+                fn_pending = True
+            if matched == ")" and _CALL_ARG_MODE and paren_depth == 0 and text[pos - 1 : pos] == "(" and (
+                (len(out) >= 2 and out[-2] in (0xE4, 0xE5, 0xE6, 0xE7, 0xEC, 0xED))
+                or (len(out) >= 3 and out[-3] in (0xF4, 0xF5, 0xF6, 0xF7, 0xFC, 0xFD))
+            ):
+                code = 0x33        # 'arr()': the whole-array pass token
             # General "inside function-call/grouping parens" depth
             # counter -- see last_was_string_literal's own docstring:
             # the comma-rearm's string-literal exclusion only applies
@@ -1421,7 +1488,8 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                         just_saw_binary_arith_op = True
                     if matched.upper() in PFT_REAL_ARG_FUNCTIONS and matched.endswith("("):
                         real_arg_paren_depth += 1
-                elif matched == "," and real_arg_paren_depth > 0:
+                        real_arg_funcs.append(matched.upper())
+                elif matched == "," and real_arg_paren_depth > 0 and not (real_arg_funcs and real_arg_funcs[-1] == "ROUND("):
                     just_saw_binary_arith_op = True
                 elif matched == "," and odd_filler_pending:
                     array_open = True
@@ -1452,6 +1520,8 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     just_saw_value = True
                     if real_arg_paren_depth > 0:
                         real_arg_paren_depth -= 1
+                        if real_arg_funcs:
+                            real_arg_funcs.pop()
                     odd_filler_pending = False
                 elif matched in ("-", "*", "/", chr(92), "^"):
                     # Binary arithmetic (this '-' already fell through
@@ -1472,6 +1542,8 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             code, newpos = sft
             matched = text[pos:newpos]
             matched_upper = matched.upper()
+            if matched_upper == "V:":
+                star_addr = True      # V:name yields an address (a number)
             if code > 255:
                 out.append(code >> 8)
                 out.append(code & 255)
@@ -1736,6 +1808,12 @@ FOR_DOWNTO_LCP = {t: lcp + 4 for t, lcp in FOR_NO_STEP_LCP.items()}
 # NEXT var, one representative lcp per type (of that type's own 3 sub-
 # variants, whose exact distinguishing condition isn't confirmed).
 NEXT_LCP = {0: 124, 2: 136, 8: 148, 9: 160}
+# FOR lcp -> variant offset (0 plain, 4 DOWNTO, 8 STEP); the matching NEXT adds it.
+_FOR_VARIANT_OFFSET = {}
+for _t, _base in FOR_NO_STEP_LCP.items():
+    for _o in (0, 4, 8):
+        _FOR_VARIANT_OFFSET[_base + _o] = _o
+_NEXT_BASE_LCPS = set(NEXT_LCP.values())
 
 # Simple no-argument / fixed-text statements: matched directly against
 # GFALCT text, no special header beyond the keyword itself.
@@ -2051,9 +2129,10 @@ def encode_line(
         body, comment = _split_trailing_comment(body)
         body = body.rstrip()
 
-    global _LINE_OUT
+    global _LINE_OUT, _CASE_MODE, _BRACE_FIRST
     out = bytearray()
     _LINE_OUT = out
+    _CASE_MODE = re.match(r"^\s*CASE\b", body, re.IGNORECASE) is not None
 
     if body == "":
         if comment is not None:
@@ -2358,7 +2437,9 @@ def encode_line(
     if m:
         addr_expr, value_expr = m.groups()
         push16(out, 920)
+        _BRACE_FIRST = True
         out += tokenize_expr(addr_expr, 0, len(addr_expr), pool)
+        _BRACE_FIRST = False
         out.append(PFT_TEXT_TO_CODE["}="])
         out += tokenize_expr(value_expr, 0, len(value_expr), pool)
         _append_comment(out, comment)
@@ -2382,7 +2463,9 @@ def encode_line(
                "INT": 928, "CHAR": 940, "FLOAT": 944, "DOUBLE": 948,
                "SINGLE": 492}[kw]
         push16(out, lcp)
+        _BRACE_FIRST = True
         out += tokenize_expr(addr_expr, 0, len(addr_expr), pool)
+        _BRACE_FIRST = False
         out.append(PFT_TEXT_TO_CODE["}="])
         out += tokenize_expr(value_expr, 0, len(value_expr), pool)
         _append_comment(out, comment)
@@ -2403,7 +2486,7 @@ def encode_line(
     m = re.match(r"^RETURN\s+(.*)$", body, re.IGNORECASE)
     if m:
         value_expr = m.group(1)
-        push16(out, 68)
+        push16(out, 72 if (_expr_starts_string(value_expr) and not _has_top_level_compare(value_expr)) else 68)
         out += tokenize_expr(value_expr, 0, len(value_expr), pool, seed_force_float_literal=True)
         _append_comment(out, comment)
         return bytes(out)
@@ -3231,6 +3314,10 @@ def encode_line(
             lcp = 848
         if lcp == 588 and rest.lstrip().startswith("#"):
             lcp = 592      # PRINT #ch,...: its own lcp, items without the numeric marker
+        if lcp == 872 and rest.strip():
+            lcp = 876      # GEMSYS with an argument; bare GEMSYS is 872
+        if lcp == 860 and len(_split_top_level_commas(rest.strip())) == 3:
+            lcp = 864
         if lcp == 860 and len(_split_top_level_commas(rest.strip())) == 4:
             # VDISYS has multiple lcp forms depending on argument count
             # (the companion GFA Decompiler project's own disassembled
@@ -3263,7 +3350,13 @@ def encode_line(
         if lcp in HEADER_SKIP4_LCP:
             out += b"\x00\x00\x00\x00"
         if rest.strip():
-            if lcp in PRINT_LCPS:
+            if lcp in PRINT_LCPS or (lcp == 592 and re.match(r"^\s*#[^,]*,", rest)):
+                if lcp == 592:
+                    # PRINT #ch,items: the channel, then items marked like plain PRINT
+                    _cm = re.match(r"^\s*(#[^,]*?)\s*,\s*(.*)$", rest)
+                    out += tokenize_expr(_cm.group(1), 0, len(_cm.group(1)), pool)
+                    out.append(PFT_TEXT_TO_CODE[","])
+                    rest = _cm.group(2)
                 # PRINT/LPRINT USING fmt,item;item... -- 'USING ' is its
                 # own dedicated GFAPFT token (163), emitted directly
                 # (not through _split_print_items/pft-55 marking, which
@@ -3862,7 +3955,7 @@ _SIMPLE_KEYWORDS = {
     "COLOR": 384, "RECORD": 436, "ATEXT": 452, "LOCATE": 500,
     "MENU": 556, "MENU OFF": 560, "MENU KILL": 564, "TEXT": 596,
     "RCALL": 604, "CALL": 608, "FORM INPUT": 612, "LINE": 620,
-    "SETCOLOR": 844, "VDISYS": 860, "GEMSYS": 876, "VOID": 960,
+    "SETCOLOR": 844, "VDISYS": 860, "GEMSYS": 872, "VOID": 960,
     "GET": 1028, "PUT": 1040,
     # OPENW/CLOSEW/CLEARW/TITLEW/INFOW: confirmed from
     # GFA_BASIC_Version_3_Interpreter_User_Manual_OCR.pdf (p.313-316)
@@ -4094,6 +4187,24 @@ def _split_print_items(text: str) -> list[str]:
     return items
 
 
+def _has_top_level_compare(expr: str) -> bool:
+    """True if a comparison operator (=, <, >) appears outside quotes and brackets."""
+    depth = 0
+    in_q = False
+    for ch in expr:
+        if ch == '"':
+            in_q = not in_q
+        elif in_q:
+            continue
+        elif ch in "({":
+            depth += 1
+        elif ch in ")}":
+            depth -= 1
+        elif depth == 0 and ch in "=<>":
+            return True
+    return False
+
+
 def _expr_starts_string(text: str) -> bool:
     """Best-effort check of whether an expression's leading atom is
     string-typed -- used only to decide PRINT's own marker byte (see
@@ -4141,7 +4252,7 @@ def _match_leading_keyword(body: str) -> tuple[int, int] | None:
             if upper.startswith(kw):
                 return _SIMPLE_KEYWORDS[kw], len(kw)
             continue
-        if upper == kw or upper.startswith(kw + " ") or upper.startswith(kw + "("):
+        if upper == kw or upper.startswith(kw + " "):
             return _SIMPLE_KEYWORDS[kw], len(kw)
     return None
 
@@ -4299,6 +4410,7 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
     _USER_PROC_NAMES.update(m.group(1).lower() for m in (re.match(r"^\s*>?\s*(?:PROCEDURE|FUNCTION)\s+([A-Za-z0-9_][A-Za-z0-9_.]*)", l, re.IGNORECASE) for l in lines) if m)
     encoded: list[bytes] = []
     select_stack: list[bool] = []
+    for_stack: list[int] = []
     inline_n = 0
     _INLINE_INFO.clear()
     for lineno, line in enumerate(lines, 1):
@@ -4325,6 +4437,15 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
                     content = content[:_pre] + _data + (b"\x00" if len(content) % 2 and (_pre + _len) % 2 else b"")
                     if len(content) % 2:
                         content += b"\x00"
+        # NEXT's lcp follows the FOR it closes: +0 plain, +4 DOWNTO, +8 STEP.
+        _lcp0 = struct.unpack(">H", content[:2])[0] if len(content) >= 2 else -1
+        if _lcp0 in _FOR_VARIANT_OFFSET:
+            for_stack.append(_FOR_VARIANT_OFFSET[_lcp0])
+        elif _lcp0 in _NEXT_BASE_LCPS:
+            if for_stack:
+                _off = for_stack.pop()
+                if _off:
+                    content = struct.pack(">H", _lcp0 + _off) + content[2:]
         # SELECT on a string expression uses lcp 176 (not 48), and a CASE
         # inside it stores a lone string literal as c7 00 00 <text> 46 00
         # (confirmed on editor-saved MV2R.GFA).
@@ -4337,13 +4458,6 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
         elif re.match(r"^\s*(ENDSELECT|ENDSWITCH)\b", line, re.IGNORECASE):
             if select_stack:
                 select_stack.pop()
-        elif select_stack and select_stack[-1]:
-            _mc = re.match(r'^\s*CASE\s+"((?:[^"]|"")*)"\s*$', line, re.IGNORECASE)
-            if _mc:
-                _txt = _mc.group(1).replace('""', '"').encode("latin1")
-                content = b"\x00\xe0\x00\x00\x00\x00\xc7\x00\x00" + _txt + b"\x46"
-                if len(content) % 2:
-                    content += b"\x00"
         encoded.append(content)
     sentinel = struct.pack(">H", END_OF_PROGRAM_LCP)
     encoded.append(sentinel)
