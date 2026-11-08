@@ -197,17 +197,9 @@ PFT_REAL_ARG_FUNCTIONS = {
 # Run and Compile. Isolated to this exact line via bisection (every
 # other statement type between the array declarations and here was
 # independently confirmed clean first).
-# Display text -> (first opcode, max extra offset): the opcode is
-# first + min(nargs-1, max extra). Verified against ~1,950 real files.
-_ARGCOUNT_PFT: dict[str, tuple[int, int]] = {
-    "HEX$(": (193, 1), "OCT$(": (195, 1), "BIN$(": (115, 1),
-    "ROUND(": (112, 1), "INPUT$(": (94, 1), "STR$(": (190, 2),
-}
 
 PFT_CODE_OVERRIDE: dict[str, int] = {
-    "LEFT$(": 59,
-    "RIGHT$(": 61,
-    "MID$(": 63,
+    # LEFT$(/RIGHT$(/MID$( are chosen by argument count in _function_opcode.
 }
 
 # Full inventory of every OTHER GFAPFT display-text collision, found by
@@ -1392,10 +1384,10 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             continue
         elif sft_len == best:
             code, newpos = sft
-            out.append(208)
-            out.append(code)
             matched = text[pos:newpos]
             matched_upper = matched.upper()
+            out.append(208)
+            out.append(_sft_variant(matched_upper, text, newpos, end, code))
             last_was_string = matched_upper.rstrip("(").endswith("$")
             last_was_string_literal = False
             paren_depth += 1
@@ -1866,27 +1858,59 @@ _KEYWORD_ALIAS_RE = re.compile(
 )
 
 
-def _function_opcode(matched: str, text: str, newpos: int, end: int, code: int) -> int:
-    """Opcode for a matched function keyword. Most take the table's code
-    (or PFT_CODE_OVERRIDE's); the _ARGCOUNT_PFT family picks by argument
-    count (mined from ~1,950 real editor-saved files: HEX$(x)=193 but
-    HEX$(x,n)=194; STR$ 190/191/192 for 1/2/3 args). The editor's own text
-    table holds only the first code; the rest is chosen after parsing."""
-    key = matched.upper()
-    spec = _ARGCOUNT_PFT.get(key)
-    if spec is None:
-        return PFT_CODE_OVERRIDE.get(key, code)
+def _call_args(text: str, newpos: int, end: int) -> list[str]:
     depth = 1
     p = newpos
+    in_q = False
     while p < end and depth > 0:
-        if text[p] == "(":
-            depth += 1
-        elif text[p] == ")":
-            depth -= 1
+        c = text[p]
+        if c == '"':
+            in_q = not in_q
+        elif not in_q:
+            if c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
         p += 1
-    nargs = len(_split_top_level_commas(text[newpos:p - 1]))
-    base, maxextra = spec
-    return base + min(max(nargs - 1, 0), maxextra)
+    inner = text[newpos:p - 1] if depth == 0 else text[newpos:end]
+    return _split_top_level_commas(inner) if inner.strip() else []
+
+
+# Functions whose opcode depends on the call's argument count, found by
+# mining ~1,950 real editor-saved files: (first opcode, max extra, args at
+# which the extra starts counting). LEFT$(a$)=58 but LEFT$(a$,n)=59;
+# MID$(a$,p)=62 but MID$(a$,p,n)=63; HEX$(x)=193 but HEX$(x,n)=194; ...
+_ARGCOUNT_SPECS: dict[str, tuple[int, int, int]] = {
+    "HEX$(": (193, 1, 1), "OCT$(": (195, 1, 1), "BIN$(": (115, 1, 1),
+    "ROUND(": (112, 1, 1), "INPUT$(": (94, 1, 1), "STR$(": (190, 2, 1),
+    "LEFT$(": (58, 1, 1), "RIGHT$(": (60, 1, 1), "MID$(": (62, 1, 2),
+}
+
+
+def _function_opcode(matched: str, text: str, newpos: int, end: int, code: int) -> int:
+    """Opcode for a matched function keyword. Most take the table's code
+    (or PFT_CODE_OVERRIDE's); the _ARGCOUNT_SPECS family picks by argument
+    count. The editor's own text table holds only the first code of each
+    group; the rest is chosen after parsing (see _ARGCOUNT_SPECS)."""
+    key = matched.upper()
+    spec = _ARGCOUNT_SPECS.get(key)
+    if spec is None:
+        return PFT_CODE_OVERRIDE.get(key, code)
+    nargs = len(_call_args(text, newpos, end))
+    base, maxextra, start = spec
+    return base + min(max(nargs - start, 0), maxextra)
+
+
+def _sft_variant(matched_upper: str, text: str, newpos: int, end: int, code: int) -> int:
+    """INSTR(/RINSTR( have three opcodes: 2 args = first; 3 args = second if
+    the first argument is numeric (INSTR(start,a$,b$)), third if it is a
+    string (INSTR(a$,b$,start)). Mined from real files."""
+    if matched_upper not in ("INSTR(", "RINSTR("):
+        return code
+    args = _call_args(text, newpos, end)
+    if len(args) == 3:
+        return code + (2 if _expr_starts_string(args[0]) else 1)
+    return code
 
 
 def _normalize_keyword_alias(stripped: str) -> str:
