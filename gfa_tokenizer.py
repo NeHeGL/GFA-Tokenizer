@@ -4189,6 +4189,7 @@ def tokenize_source(text: str, var_order: list[str] | None = None) -> bytes:
     declared_arrays = _scan_declared_bare_arrays(lines)
     declared_deffn = _scan_declared_deffn_names(lines)
     encoded: list[bytes] = []
+    select_stack: list[bool] = []
     for lineno, line in enumerate(lines, 1):
         # The editor's .LST loader drops blank lines (confirmed: MV2R.LST has
         # 24 blank lines and the editor-saved MV2R.GFA has exactly 24 fewer
@@ -4199,6 +4200,25 @@ def tokenize_source(text: str, var_order: list[str] | None = None) -> bytes:
             content = encode_line(line, pool, declared_arrays, declared_deffn)
         except GfaTokenizeError as exc:
             raise GfaTokenizeError(f"line {lineno}: {exc}") from exc
+        # SELECT on a string expression uses lcp 176 (not 48), and a CASE
+        # inside it stores a lone string literal as c7 00 00 <text> 46 00
+        # (confirmed on editor-saved MV2R.GFA).
+        _ms = re.match(r"^\s*(SELECT|SWITCH)\s+(.*)$", line, re.IGNORECASE)
+        if _ms:
+            _is_str = _expr_starts_string(_ms.group(2))
+            select_stack.append(_is_str)
+            if _is_str and content[:2] == b"\x00\x30":
+                content = b"\x00\xb0" + content[2:]
+        elif re.match(r"^\s*(ENDSELECT|ENDSWITCH)\b", line, re.IGNORECASE):
+            if select_stack:
+                select_stack.pop()
+        elif select_stack and select_stack[-1]:
+            _mc = re.match(r'^\s*CASE\s+"((?:[^"]|"")*)"\s*$', line, re.IGNORECASE)
+            if _mc:
+                _txt = _mc.group(1).replace('""', '"').encode("latin1")
+                content = b"\x00\xe0\x00\x00\x00\x00\xc7\x00\x00" + _txt + b"\x46"
+                if len(content) % 2:
+                    content += b"\x00"
         encoded.append(content)
     sentinel = struct.pack(">H", END_OF_PROGRAM_LCP)
     encoded.append(sentinel)

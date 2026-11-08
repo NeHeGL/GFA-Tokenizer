@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `SELECT` on a string expression uses the string-select lcp, and `CASE "text"` inside it uses the editor's `c7` string form.
+- **Milestone:** MV2N, MV2P, MV2Q, MV2R and MV2S tokenize and compile (3.6TT, `$S& $S< $F<`) to a `.PRG` byte-identical to the one built from the editor-saved `.GFA`.
 - INLINE lines now match the editor's layout (var, `,`, length as an integer literal, sentinel, zero-filled buffer); the machine code is loaded at run time by the BLOAD that follows.
 - Blank lines in the .LST are dropped, as the editor's loader does (file line counts now match).
 - Negative constants in integer-argument slots (`MALLOC(-1)`, `L:-1`) are plain integer literals.
