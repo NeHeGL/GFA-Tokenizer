@@ -8,7 +8,11 @@ Converts readable GFA-BASIC `.lst` source listings into the tokenized `.gfa` bin
 
 ## Which GFA-BASIC versions this targets
 
-**This tool generates the GFA-BASIC 3.5+ token format only** (file-format version 4, the one the 3.6TT/3.6TE editor writes). It does not write the older 3.0x/3.07E token dialect.
+**This tool generates the GFA-BASIC 3.5+ token format only** (file-format version 4, the one the 3.6TT/3.6TE editor writes and the 3.78 editor keeps). It does not write the older 3.0x/3.07E token dialect.
+
+GFA-BASIC 3.78 (GBE) is a superset of 3.6: its extra statement commands and its extra functions/constants (`gfa_378_tables.py`, read from the 3.78 editor's own tables) tokenize with the editor's codes. Only a few of the new commands appear in real saved files to check against, so their argument shapes follow the plain `keyword args` layout; a file's own variable, array or PROCEDURE with the same name as a 3.78-only word keeps winning.
+
+`--inline-dir DIR` embeds `INLINE` machine code: the Nth `INLINE` statement takes its bytes from `DIR/code_NNN.inl`. Without it the buffer is zero-filled, as the editor does when it loads a listing.
 
 Checked against a real GFA-BASIC 3.07E setup (2026-11-04):
 
@@ -74,6 +78,7 @@ Every construct this tool supports has been confirmed against the real GFA-BASIC
 ## Known Limitations
 
 - Multi-statement lines (`:`-separated) are not supported.
+- Blank lines in the listing are dropped, as the editor's own loader drops them.
 - A handful of statement-keyword variants have no confirmed real-source trigger yet (bare `OPENW`/`CLOSEW`/`CLEARW` without a `#` channel, `V~H=`/`_DATA=`'s rarer lcp variants, `RESUME`'s alternate forms) — the common form of each is fully supported.
 - The AES/VDI/GEM system-call families (`WIND_*`, `OBJC_*`, `GRAF_*`, `MENU_*`, `RSRC_*`, `EVNT_*`, `FORM_*`, `SHEL_*`, `SCRP_*`, raw `GEMDOS`/`BIOS`/`XBIOS`) round-trip as generic function calls but haven't each been checked against a real compile for their specific argument shapes.
 - The four bytes this format reserves after the lcp on `IF`/`FOR`/`NEXT`/`WHILE`/etc. headers are zero-filled. Measured across ~1,900 real editor-saved files: they are the editor's in-memory address of the matching partner line (e.g. a `WHILE` stores the address of its `WEND`, constant offset per file), so they are stale runtime pointers the editor must rebuild on load, not a navigation offset we could compute.
