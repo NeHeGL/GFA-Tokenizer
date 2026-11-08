@@ -373,7 +373,7 @@ _NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*")
 # exact cause, the fix is the same either way: treat these two
 # specific names as arrays instead of attempting the SFT match, same
 # as the CONTRL-family's own read-path resolution just below.
-_FALLBACK_AS_ARRAY_NAMES = {"form_alert", "v_clsvwk"}
+_FALLBACK_AS_ARRAY_NAMES = {"v_clsvwk"}   # FORM_ALERT( is the d0 9f function call (compiles with the 3.6TT compiler; the 3.78 editor agrees)
 
 
 def parse_var_ref(text: str, pos: int) -> tuple[int, str, bool, int] | None:
@@ -573,6 +573,16 @@ _CALL_STRING_OPEN = 0x9D
 _CALL_STRING_COMMA = 0x9C
 
 
+def _tokenize_decl_params(args: str, pool) -> bytes:
+    """Parameter list of a PROCEDURE/FUNCTION header ('VAR o#()' uses the 0x33 token)."""
+    global _DECL_PARAMS_MODE
+    _DECL_PARAMS_MODE = True
+    try:
+        return tokenize_expr(args, 0, len(args), pool)
+    finally:
+        _DECL_PARAMS_MODE = False
+
+
 def _encode_call_args(args: str, pool, base: int | None = None) -> bytes:
     global _CALL_ARG_MODE
     _prev_mode = _CALL_ARG_MODE
@@ -592,7 +602,12 @@ def _encode_call_args(args: str, pool, base: int | None = None) -> bytes:
 _LIT_THEN_OP_RE = re.compile(r"\s*(?:[-+*/^=<>;\\]|(?:AND|OR|XOR|MOD|DIV|EQV|IMP)\b)", re.IGNORECASE)
 _BRACE_FIRST = False   # tokenizing the address of a memory-write statement CARD{addr}=...
 _CASE_MODE = False   # encoding a CASE line: short string literals use the 4-byte form
-_NEG_INT_ARG_RE = re.compile(r"(?:\bL:|\bW:|\bMALLOC\(|\b(?:XBIOS|GEMDOS|BIOS)\((?:[^()]*,)?)\s*$", re.IGNORECASE)
+_NEG_INT_ARG_RE = re.compile(
+    r"(?:\bL:|\bW:|\bMALLOC\(|\b(?:XBIOS|GEMDOS|BIOS)\((?:[^()]*,)?|\b[A-Za-z]+_[A-Za-z0-9_]*\((?:[^()]*,)?)\s*$",
+    re.IGNORECASE,
+)
+_STMT_ARGS_MODE = False   # tokenizing the argument list of a plain keyword statement
+_DECL_PARAMS_MODE = False  # tokenizing a PROCEDURE/FUNCTION parameter list
 
 
 def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bool = False, bare_word_is_label: bool = False, seed_binary_arith_op: bool = False, seed_force_float_literal: bool = False, assume_not_first: bool = False, seed_zero_filler: bool = True, base_off: int | None = None) -> bytes:
@@ -835,10 +850,17 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 just_saw_value = True
                 continue
         if c == '"':
-            close = text.find('"', pos + 1)
-            if close == -1:
-                close = end
-            s = text[pos + 1 : close]
+            close = pos + 1
+            while True:
+                close = text.find('"', close)
+                if close == -1:
+                    close = end
+                    break
+                if text[close + 1 : close + 2] == '"':     # doubled quote: part of the text
+                    close += 2
+                    continue
+                break
+            s = text[pos + 1 : close].replace('""', '"')
             raw = s.encode("latin1", errors="replace")
             if _CASE_MODE and len(raw) <= 4:
                 # CASE "abc": up to 4 characters stored right-justified in a
@@ -1280,7 +1302,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             op_key = matched.upper() if matched[:1].isalpha() else matched
             if op_key == "FN":
                 fn_pending = True
-            if matched == ")" and _CALL_ARG_MODE and paren_depth == 0 and text[pos - 1 : pos] == "(" and (
+            if matched == ")" and (_CALL_ARG_MODE or _DECL_PARAMS_MODE) and paren_depth == 0 and text[pos - 1 : pos] == "(" and (
                 (len(out) >= 2 and out[-2] in (0xE4, 0xE5, 0xE6, 0xE7, 0xEC, 0xED))
                 or (len(out) >= 3 and out[-3] in (0xF4, 0xF5, 0xF6, 0xF7, 0xFC, 0xFD))
             ):
@@ -1350,7 +1372,11 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     peek is not None
                     and peek[3] == 10
                     and not peek[1]
-                    and (_NEG_INT_ARG_RE.search(text, 0, pos) or (_CALL_ARG_MODE and paren_depth == 0))
+                    and (
+                        _NEG_INT_ARG_RE.search(text, 0, pos)
+                        or ((_CALL_ARG_MODE or _STMT_ARGS_MODE) and paren_depth == 0
+                            and text[:pos].rstrip()[-1:] in ("", ",", "("))
+                    )
                     and text[peek[2]:end].lstrip()[:1] in (")", ",", "")
                 ):
                     # Integer-typed argument slot (MALLOC(-1), L:-1, W:-1):
@@ -1906,6 +1932,16 @@ def _try_bare_int_literal_rhs(rhs: str) -> bytes | None:
     return bytes(out)
 
 
+def _array_value(rhs: str, pool, arr_type: int) -> bytes:
+    """Value of an array-element assignment. Float arrays ('#(' and '!(')
+    store floats ('sn#(i)=0' is the one-byte zero); integer arrays use the
+    short integer form."""
+    if arr_type in (4, 7):
+        return tokenize_expr(rhs, 0, len(rhs), pool, seed_force_float_literal=True)
+    lit = _try_bare_int_literal_array_value(rhs)
+    return lit if lit is not None else tokenize_expr(rhs, 0, len(rhs), pool)
+
+
 def _try_bare_int_literal_array_value(rhs: str) -> bytes | None:
     """ARRAY_ASSIGN_LCP/LET_ARRAY_ASSIGN_LCP's own value expression ('the
     5' in 'arr%(0)=5') -- a THIRD, previously undocumented bare-integer
@@ -2167,7 +2203,7 @@ def encode_line(
         body, comment = _split_trailing_comment(body)
         body = body.rstrip()
 
-    global _LINE_OUT, _CASE_MODE, _BRACE_FIRST
+    global _LINE_OUT, _CASE_MODE, _BRACE_FIRST, _STMT_ARGS_MODE
     out = bytearray()
     _LINE_OUT = out
     _CASE_MODE = re.match(r"^\s*CASE\b", body, re.IGNORECASE) is not None
@@ -2777,7 +2813,7 @@ def encode_line(
         push16(out, idx)
         args = m.group(3)
         if args is not None and args.strip():
-            out += tokenize_expr(args, 0, len(args), pool)
+            out += _tokenize_decl_params(args, pool)
             out.append(PFT_TEXT_TO_CODE[")"])
         _append_comment(out, comment)
         return bytes(out)
@@ -2800,7 +2836,7 @@ def encode_line(
         push16(out, idx)
         args = m.group(3)
         if args is not None and args.strip():
-            out += tokenize_expr(args, 0, len(args), pool)
+            out += _tokenize_decl_params(args, pool)
             out.append(PFT_TEXT_TO_CODE[")"])
         _append_comment(out, comment)
         return bytes(out)
@@ -2833,7 +2869,7 @@ def encode_line(
         out.append(PFT_TEXT_TO_CODE["("])
         args = m.group(3)
         if args is not None and args.strip():
-            out += tokenize_expr(args, 0, len(args), pool)
+            out += _tokenize_decl_params(args, pool)
         out.append(PFT_TEXT_TO_CODE[")"])
         _append_comment(out, comment)
         return bytes(out)
@@ -2867,7 +2903,7 @@ def encode_line(
         if args is not None:
             out.append(PFT_TEXT_TO_CODE["("])
             if args.strip():
-                out += tokenize_expr(args, 0, len(args), pool)
+                out += _tokenize_decl_params(args, pool)
             out.append(PFT_TEXT_TO_CODE[")"])
         _append_comment(out, comment)
         return bytes(out)
@@ -3077,8 +3113,9 @@ def encode_line(
             push16(out, idx)
             # The header's own decode already appends "," after the
             # variable (see ARITH_STMT_LCP's docstring) -- no separate
-            # comma token needed here.
-            out += tokenize_expr(value_expr, 0, len(value_expr), pool)
+            # comma token needed here. A float target stores its value as a float.
+            out += tokenize_expr(value_expr, 0, len(value_expr), pool,
+                                 seed_force_float_literal=type_ in (0, 3))
             _append_comment(out, comment)
             return bytes(out)
 
@@ -3115,8 +3152,7 @@ def encode_line(
             push16(out, lcp)
             out += tokenize_expr(index_expr, 0, len(index_expr), pool, array_open=True)
             out.append(PFT_TEXT_TO_CODE[")="])
-            arr_val_lit = _try_bare_int_literal_array_value(rhs)
-            out += arr_val_lit if arr_val_lit is not None else tokenize_expr(rhs, 0, len(rhs), pool)
+            out += _array_value(rhs, pool, 2)
             _append_comment(out, comment)
             return bytes(out)
 
@@ -3134,8 +3170,7 @@ def encode_line(
             push16(out, idx)
             out += tokenize_expr(index_expr, 0, len(index_expr), pool, array_open=True)
             out.append(PFT_TEXT_TO_CODE[")="])
-            arr_val_lit = _try_bare_int_literal_array_value(rhs)
-            out += arr_val_lit if arr_val_lit is not None else tokenize_expr(rhs, 0, len(rhs), pool)
+            out += _array_value(rhs, pool, type_)
             _append_comment(out, comment)
             return bytes(out)
 
@@ -3165,8 +3200,7 @@ def encode_line(
         push16(out, idx)
         out += tokenize_expr(index_expr, 0, len(index_expr), pool, array_open=True)
         out.append(PFT_TEXT_TO_CODE[")="])
-        arr_val_lit = _try_bare_int_literal_array_value(rhs)
-        out += arr_val_lit if arr_val_lit is not None else tokenize_expr(rhs, 0, len(rhs), pool)
+        out += _array_value(rhs, pool, 4)
         _append_comment(out, comment)
         return bytes(out)
 
@@ -3184,8 +3218,7 @@ def encode_line(
                 push16(out, idx)
                 out += tokenize_expr(index_expr, 0, len(index_expr), pool, array_open=True)
                 out.append(PFT_TEXT_TO_CODE[")="])
-                arr_val_lit = _try_bare_int_literal_array_value(rhs)
-                out += arr_val_lit if arr_val_lit is not None else tokenize_expr(rhs, 0, len(rhs), pool)
+                out += _array_value(rhs, pool, type_)
                 _append_comment(out, comment)
                 return bytes(out)
         # "LET arr(i)=expr", no sigil -- same DIM-pre-scan gating as the
@@ -3200,8 +3233,7 @@ def encode_line(
             push16(out, idx)
             out += tokenize_expr(index_expr, 0, len(index_expr), pool, array_open=True)
             out.append(PFT_TEXT_TO_CODE[")="])
-            arr_val_lit = _try_bare_int_literal_array_value(rhs)
-            out += arr_val_lit if arr_val_lit is not None else tokenize_expr(rhs, 0, len(rhs), pool)
+            out += _array_value(rhs, pool, 4)
             _append_comment(out, comment)
             return bytes(out)
         am = _ASSIGN_RE.match(let_rest)
@@ -3357,6 +3389,16 @@ def encode_line(
             lcp = 848
         if lcp == 588 and rest.lstrip().startswith("#"):
             lcp = 592      # PRINT #ch,...: its own lcp, items without the numeric marker
+        if lcp == 1432 and re.match(r"^\s*OFFSET\b", rest, re.IGNORECASE):
+            lcp = 1440     # CLIP OFFSET x,y
+        if lcp == 472 and re.match(r"^\s*[A-Za-z_][A-Za-z0-9_.]*[#$%!&|]?\(\)\s*,", rest):
+            lcp = 476      # SWAP a(),b(): whole arrays
+        if lcp == 1028 and rest.lstrip().startswith("#"):
+            lcp = 1036     # GET #ch,rec
+        if lcp == 1040 and rest.lstrip().startswith("#"):
+            lcp = 1052     # PUT #ch,rec
+        if lcp == 1480 and _expr_starts_string(rest):
+            lcp = 1484     # DRAW "turtle commands"
         _swap_star = False
         if lcp == 472 and rest.lstrip().startswith("*"):
             lcp = 480      # SWAP *ptr,...: its own lcp, and the '*' is a plain 0x07
@@ -3741,7 +3783,11 @@ def encode_line(
                 out.append(69)
                 out += tokenize_expr(rhs, 0, len(rhs), pool)
             else:
-                out += tokenize_expr(rest, 0, len(rest), pool)
+                _STMT_ARGS_MODE = True
+                try:
+                    out += tokenize_expr(rest, 0, len(rest), pool)
+                finally:
+                    _STMT_ARGS_MODE = False
         _append_comment(out, comment)
         return bytes(out)
 
