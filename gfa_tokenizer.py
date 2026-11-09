@@ -1070,6 +1070,9 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # (ABS(5), MAX(y%,&H40000), NOT (32768)): float literal form (ed378 probe)
                 first_lit_op = True
                 was_binary_arith_op = True
+            elif (TOKENIZE_TARGET == "378" and base in (16, 8, 2) and was_binary_arith_op
+                    and text[:pos].strip() == ""):
+                first_lit_op = True       # seeded start-of-expression hex ('FOR .. TO &H777 STEP n')
             elif (TOKENIZE_TARGET == "378" and base in (16, 8, 2) and out and out[-1] == 30
                     and text[:pos].rstrip().endswith("-")
                     and text[:pos].rstrip()[:-1].rstrip()[-1:] in ("(", ",")
