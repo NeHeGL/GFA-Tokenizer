@@ -698,6 +698,36 @@ _PERSIST_FORCE_FLOAT = False  # seed_force_float_literal for whole expression
 _DECL_PARAMS_MODE = False  # tokenizing a PROCEDURE/FUNCTION parameter list
 
 
+_FLOAT_ARG_FUNCS = frozenset("ABS SGN INT FIX FRAC SQR SIN COS TAN ATN EXP LOG LOG10 ROUND TRUNC RANDOM MAX MIN".split())
+
+
+def _enclosing_float_ctx(text: str, pos: int) -> bool:
+    """True when the innermost unclosed '(' before pos is a plain grouping paren, or the
+    call paren of a float-argument function (hex/int literals inside are packed floats)."""
+    depth = 0
+    i = pos - 1
+    while i >= 0:
+        c = text[i]
+        if c in ")}":
+            depth += 1
+        elif c in "({":
+            if depth == 0:
+                if c == "{":
+                    return False
+                j = i
+                while j > 0 and text[j - 1] not in " \t,()+-*/^=<>;:\\{}'\"":
+                    j -= 1
+                name = text[j:i].upper()
+                if name == "":
+                    k = text[:i].rstrip()
+                    # plain group, but not an argument-less call or array subscript
+                    return True
+                return name in _FLOAT_ARG_FUNCS and (text[pos - 1:pos] == "(" or text[:pos].rstrip()[-1:] == "(" or name in ("MAX", "MIN"))
+            depth -= 1
+        i -= 1
+    return False
+
+
 def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bool = False, bare_word_is_label: bool = False, seed_binary_arith_op: bool = False, seed_force_float_literal: bool = False, assume_not_first: bool = False, seed_zero_filler: bool = True, base_off: int | None = None) -> bytes:
     global _EXEC_ARG_MODE, _EXEC_SFT_378, _EXEC_LAST_ARG_378, _EXEC_ARG_SIMPLE_378
     global _VRC_COPY_378, _VRC_COPY_LAST, _VRC_COPY_AFTER_TO, _TEXT_596_LAST, _VRC_MEMBER_ARITH_TAIL
@@ -991,6 +1021,13 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
         if num is not None:
             value, is_float, newpos, base = num
             first_lit_op = False
+            if (TOKENIZE_TARGET == "378" and not is_float and not was_pending_unary_minus
+                    and text[:pos].rstrip()[-1:] in ("(", ",")
+                    and _enclosing_float_ctx(text, pos)):
+                # literal directly inside a plain '(' group or a float-argument function
+                # (ABS(5), MAX(y%,&H40000), NOT (32768)): float literal form (ed378 probe)
+                first_lit_op = True
+                was_binary_arith_op = True
             if not is_float and not was_pending_unary_minus and (
                 (was_first_token and _BRACE_FIRST) or text[:pos].rstrip().endswith("{")
             ):
