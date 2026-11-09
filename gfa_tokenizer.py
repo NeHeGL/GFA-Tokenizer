@@ -1601,7 +1601,8 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 star_addr = True
                 pos = newpos
                 continue
-            if op_key == "+" and not just_saw_value and TOKENIZE_TARGET == "378":
+            if (op_key == "+" and not just_saw_value and TOKENIZE_TARGET == "378" and not _VRC_COPY_378
+                    and not re.search(r"[\w)}%&|!#$.]\s*$", text[:pos])):
                 out.append(29)        # unary plus (ed378: x#=+y# -> 1d e0 00)
                 force_float_literal = True     # '+5' operand is a float literal
                 pos = newpos
