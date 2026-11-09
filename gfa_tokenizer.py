@@ -2481,17 +2481,18 @@ def _array_value(
     arr_type: int,
     *,
     simple_index: bool = False,
+    pos: int | None = None,
 ) -> bytes:
     """Value of an array-element assignment. Float arrays ('#(' and '!(')
     store floats ('sn#(i)=0' is the one-byte zero); integer arrays use the
     short integer form."""
     if arr_type in (4, 7):
         return tokenize_expr(rhs, 0, len(rhs), pool, seed_force_float_literal=True)
-    lit = _try_bare_int_literal_array_value(rhs, simple_index=simple_index)
+    lit = _try_bare_int_literal_array_value(rhs, simple_index=simple_index, pos=pos)
     return lit if lit is not None else tokenize_expr(rhs, 0, len(rhs), pool)
 
 
-def _try_bare_int_literal_array_value(rhs: str, *, simple_index: bool = False) -> bytes | None:
+def _try_bare_int_literal_array_value(rhs: str, *, simple_index: bool = False, pos: int | None = None) -> bytes | None:
     """ARRAY_ASSIGN_LCP/LET_ARRAY_ASSIGN_LCP's own value expression ('the
     5' in 'arr%(0)=5') -- a THIRD, previously undocumented bare-integer
     shape, distinct from both _try_bare_int_literal_rhs's plain-scalar
@@ -2529,7 +2530,15 @@ def _try_bare_int_literal_array_value(rhs: str, *, simple_index: bool = False) -
         return None
     out = bytearray()
     v = int(m.group(1)) & 0xFFFFFFFF
-    if TOKENIZE_TARGET == "378" and not simple_index:
+    if TOKENIZE_TARGET == "378" and pos is not None:
+        # the 4-byte value must start on an even offset: pft 200 when the pft byte is at an
+        # odd offset, else the odd code 201 plus a filler byte (ed378 probes)
+        if pos % 2 == 0:
+            out.append(201)
+            out.append(0)
+        else:
+            out.append(200)
+    elif TOKENIZE_TARGET == "378" and not simple_index:
         out.append(201)
         out.append(0)
     else:
@@ -3817,7 +3826,7 @@ def encode_line(
             push16(out, lcp)
             out += tokenize_expr(index_expr, 0, len(index_expr), pool, array_open=True)
             out.append(PFT_TEXT_TO_CODE[")="])
-            out += _array_value(rhs, pool, 2, simple_index=_array_index_is_simple(index_expr))
+            out += _array_value(rhs, pool, 2, simple_index=_array_index_is_simple(index_expr), pos=len(out))
             _append_comment(out, comment)
             return bytes(out)
 
@@ -3836,7 +3845,7 @@ def encode_line(
             out += tokenize_expr(index_expr, 0, len(index_expr), pool, array_open=True)
             out.append(PFT_TEXT_TO_CODE[")="])
             out += _array_value(
-                rhs, pool, type_, simple_index=_array_index_is_simple(index_expr)
+                rhs, pool, type_, simple_index=_array_index_is_simple(index_expr), pos=len(out)
             )
             _append_comment(out, comment)
             return bytes(out)
@@ -3867,7 +3876,7 @@ def encode_line(
         push16(out, idx)
         out += tokenize_expr(index_expr, 0, len(index_expr), pool, array_open=True)
         out.append(PFT_TEXT_TO_CODE[")="])
-        out += _array_value(rhs, pool, 4, simple_index=_array_index_is_simple(index_expr))
+        out += _array_value(rhs, pool, 4, simple_index=_array_index_is_simple(index_expr), pos=len(out))
         _append_comment(out, comment)
         return bytes(out)
 
@@ -3886,7 +3895,7 @@ def encode_line(
                 out += tokenize_expr(index_expr, 0, len(index_expr), pool, array_open=True)
                 out.append(PFT_TEXT_TO_CODE[")="])
                 out += _array_value(
-                    rhs, pool, type_, simple_index=_array_index_is_simple(index_expr)
+                    rhs, pool, type_, simple_index=_array_index_is_simple(index_expr), pos=len(out)
                 )
                 _append_comment(out, comment)
                 return bytes(out)
@@ -3903,7 +3912,7 @@ def encode_line(
             out += tokenize_expr(index_expr, 0, len(index_expr), pool, array_open=True)
             out.append(PFT_TEXT_TO_CODE[")="])
             out += _array_value(
-                rhs, pool, 4, simple_index=_array_index_is_simple(index_expr)
+                rhs, pool, 4, simple_index=_array_index_is_simple(index_expr), pos=len(out)
             )
             _append_comment(out, comment)
             return bytes(out)
