@@ -4546,7 +4546,7 @@ def encode_line(
                 out += tokenize_expr(lhs, 0, len(lhs), pool)
                 out.append(69)
                 out += tokenize_expr(rhs, 0, len(rhs), pool)
-            elif lcp == 596:
+            elif lcp == 596 or (lcp == 600 and TOKENIZE_TARGET == "378"):
                 _tparts = _split_top_level_commas(rest.strip())
                 _last = _tparts[-1].strip() if _tparts else ""
                 _vr = parse_var_ref(_last, 0)
@@ -4555,13 +4555,16 @@ def encode_line(
                     and _vr[0] in (2, 9)
                     and _vr[3] <= len(_last.lstrip())
                 )
+                if (not _marker_last and TOKENIZE_TARGET == "378" and len(_tparts) >= 3
+                        and _last and not _expr_starts_string(_last)):
+                    _marker_last = True    # any numeric last argument (ed378 probe)
                 for _ti, _tp in enumerate(_tparts):
                     if _ti > 0:
                         out.append(PFT_TEXT_TO_CODE[","])
                     if _ti == len(_tparts) - 1 and _marker_last:
                         out.append(55)
                     out += tokenize_expr(_tp, 0, len(_tp), pool)
-                if _marker_last and len(out) % 2 == 1:
+                if _marker_last and lcp == 596 and len(out) % 2 == 1:
                     out.append(0)
             elif lcp == 1228 and rest.lstrip().startswith("("):
                 # OUT (chan),a,b,c -- parenthesis channel form keeps lcp 1228;
