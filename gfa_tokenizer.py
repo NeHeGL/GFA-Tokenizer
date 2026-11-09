@@ -707,7 +707,7 @@ _LIT_THEN_OP_RE = re.compile(r"\s*(?:[-+*/^=<>;\\]|(?:AND|OR|XOR|MOD|DIV|EQV|IMP
 _BRACE_FIRST = False   # tokenizing the address of a memory-write statement CARD{addr}=...
 _CASE_MODE = False   # encoding a CASE line: short string literals use the 4-byte form
 _NEG_INT_ARG_RE = re.compile(
-    r"(?:\bL:|\bW:|\bMALLOC\(|\b(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|~\s*(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|\bKBSHIFT\(|\b(?:AND|OR|XOR|INP|FSFIRST|MUL|DIV)\((?:[^()]*,)?|\b(?:MKL|MKI|CHR)\$\(|\b(?:RELSEEK|SEEK)\s*#\s*\d+\s*,\s*|\b[A-Za-z]+_[A-Za-z0-9_]*\((?:[^()]*,)?)\s*$",
+    r"(?:\bL:|\bW:|\bMALLOC\(|\b(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|~\s*(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|\bKBSHIFT\(|\b(?:AND|OR|XOR|INP|FSFIRST|MUL|DIV)\((?:(?:[^()]|\((?:[^()]|\([^()]*\))*\))*,)?|\b(?:MKL|MKI|CHR)\$\(|\b(?:RELSEEK|SEEK)\s*#\s*\d+\s*,\s*|\b[A-Za-z]+_[A-Za-z0-9_]*\((?:[^()]*,)?)\s*$",
     re.IGNORECASE,
 )
 _STMT_ARGS_MODE = False   # tokenizing the argument list of a plain keyword statement
@@ -1736,6 +1736,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                             and peek[0] == 1
                             and _prev == ","
                             and not _VRC_COPY_378
+                            and not _CALL_ARG_MODE
                         )
                         or _void_c8
                     ):
