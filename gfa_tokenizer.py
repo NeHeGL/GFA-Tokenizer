@@ -1953,7 +1953,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     # FIX(-3.7); by inspection this affects EVERY
                     # function call whose first argument is a negative
                     # literal, not just these two).
-                    just_saw_value = (op_key not in WORD_OPERATORS) and not matched.endswith(("(", "{"))
+                    just_saw_value = (op_key not in WORD_OPERATORS) and op_key not in ("TO", "DOWNTO") and not matched.endswith(("(", "{"))
                     # Same pft-223 rule as AMBIGUOUS_OP_CODES' operators
                     # (see just_saw_binary_arith_op's own docstring) --
                     # confirmed 2026-09-10 via COVFULL.LST vs a real
