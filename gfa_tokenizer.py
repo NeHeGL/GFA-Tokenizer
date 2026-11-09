@@ -2856,6 +2856,16 @@ def encode_line(
                     _rest = "#" + _rest                 # CLOSE x -> CLOSE #x
                 body = body.strip()[:len(_k)] + " " + _rest
                 break
+    if TOKENIZE_TARGET == "378" and re.match(r"[A-Za-z][A-Za-z0-9_.]*[%$&|!#]?\s*=", body):
+        # 3.78 keywords that are not in 3.6 split a variable that starts with their name
+        # ('superuser!=TRUE' -> SUPER user!=TRUE), as the 3.78 editor does
+        import gfa_bare_kw as _gb2
+        _new_kw = _gb2.GLUED_ASG_378 - _gb2.GLUED_ASG_36
+        _bl2 = body.strip().lower()
+        for _k in sorted(_new_kw, key=len, reverse=True):
+            if _bl2.startswith(_k) and len(_bl2) > len(_k) and _bl2[len(_k)].isalnum():
+                body = body.strip()[:len(_k)] + " " + body.strip()[len(_k):]
+                break
 
     if body == "":
         if comment is not None:
