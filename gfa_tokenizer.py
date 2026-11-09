@@ -2724,7 +2724,7 @@ def _split_trailing_comment(text: str) -> tuple[str, str | None]:
         looks_like_sigil = (
             re.search(r"[A-Za-z_][A-Za-z0-9_.]*$", text[:i]) is not None
             and re.search(r"&[HOX][0-9A-Fa-f]*$", text[:i], re.IGNORECASE) is None
-            and re.search(r"(?:FALSE|TRUE)$", text[:i], re.IGNORECASE) is None   # constants take no sigil
+            and re.search(r"(?<![A-Za-z0-9_.])(?:FALSE|TRUE)$", text[:i], re.IGNORECASE) is None   # constants take no sigil
         )
         if looks_like_sigil:
             continue
