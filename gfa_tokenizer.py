@@ -707,7 +707,7 @@ _LIT_THEN_OP_RE = re.compile(r"\s*(?:[-+*/^=<>;\\]|(?:AND|OR|XOR|MOD|DIV|EQV|IMP
 _BRACE_FIRST = False   # tokenizing the address of a memory-write statement CARD{addr}=...
 _CASE_MODE = False   # encoding a CASE line: short string literals use the 4-byte form
 _NEG_INT_ARG_RE = re.compile(
-    r"(?:\bL:|\bW:|\bMALLOC\(|\b(?:XBIOS|GEMDOS|BIOS)\((?:[^()]*,)?|~\s*(?:XBIOS|GEMDOS|BIOS)\((?:[^()]*,)?|\bKBSHIFT\(|\b(?:AND|OR|XOR|INP|FSFIRST)\((?:[^()]*,)?|\b[A-Za-z]+_[A-Za-z0-9_]*\((?:[^()]*,)?)\s*$",
+    r"(?:\bL:|\bW:|\bMALLOC\(|\b(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|~\s*(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|\bKBSHIFT\(|\b(?:AND|OR|XOR|INP|FSFIRST|MUL|DIV)\((?:[^()]*,)?|\b(?:MKL|MKI|CHR)\$\(|\b(?:RELSEEK|SEEK)\s*#\s*\d+\s*,\s*|\b[A-Za-z]+_[A-Za-z0-9_]*\((?:[^()]*,)?)\s*$",
     re.IGNORECASE,
 )
 _STMT_ARGS_MODE = False   # tokenizing the argument list of a plain keyword statement
@@ -3079,7 +3079,8 @@ def encode_line(
     if m:
         kw, rest = m.group(1).upper(), m.group(2)
         push16(out, 832 if kw == "SEEK" else 836)
-        out += tokenize_expr(rest, 0, len(rest), pool)
+        _sk = kw + " #" + rest      # keep the keyword in the text so _NEG_INT_ARG_RE sees it
+        out += tokenize_expr(_sk, len(kw) + 2, len(_sk), pool)
         _append_comment(out, comment)
         return bytes(out)
 
@@ -4112,6 +4113,13 @@ def encode_line(
                 _PERSIST_FORCE_FLOAT = False
             _append_comment(out, comment)
             return bytes(out)
+
+    m = re.match(r"^MAT\s+BASE\s+([01])\s*$", body, re.IGNORECASE)
+    if m:
+        push16(out, 1760)
+        out.append(184 if m.group(1) == "0" else 185)
+        _append_comment(out, comment)
+        return bytes(out)
 
     m = re.match(r"^OPTION\s+BASE\s+([01])\s*$", body, re.IGNORECASE)
     if m:
