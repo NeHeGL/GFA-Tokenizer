@@ -707,7 +707,7 @@ _LIT_THEN_OP_RE = re.compile(r"\s*(?:[-+*/^=<>;\\]|(?:AND|OR|XOR|MOD|DIV|EQV|IMP
 _BRACE_FIRST = False   # tokenizing the address of a memory-write statement CARD{addr}=...
 _CASE_MODE = False   # encoding a CASE line: short string literals use the 4-byte form
 _NEG_INT_ARG_RE = re.compile(
-    r"(?:\bL:|\bW:|\bMALLOC\(|\b(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|~\s*(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|\bKBSHIFT\(|\b(?:AND|OR|XOR|INP|FSFIRST|MUL|DIV)\((?:(?:[^()]|\((?:[^()]|\([^()]*\))*\))*,)?|\b(?:MKL|MKI|CHR)\$\(|\b(?:RELSEEK|SEEK)\s*#\s*\d+\s*,\s*|\b[A-Za-z]+_[A-Za-z0-9_]*\((?:[^()]*,)?)\s*$",
+    r"(?:\bL:|\bW:|\bMALLOC\(|\b(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|~\s*(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|\bKBSHIFT\(|\bC:[A-Za-z_][A-Za-z0-9_.]*[%&|!#]?\(|\b(?:AND|OR|XOR|INP|FSFIRST|MUL|DIV)\((?:(?:[^()]|\((?:[^()]|\([^()]*\))*\))*,)?|\b(?:MKL|MKI|CHR)\$\(|\b(?:RELSEEK|SEEK)\s*#\s*\d+\s*,\s*|\b[A-Za-z]+_[A-Za-z0-9_]*\((?:[^()]*,)?)\s*$",
     re.IGNORECASE,
 )
 _STMT_ARGS_MODE = False   # tokenizing the argument list of a plain keyword statement
@@ -2845,6 +2845,8 @@ def encode_line(
         for _k in sorted(_glued, key=len, reverse=True):
             if _bl.startswith(_k) and len(_bl) > len(_k) and _bl[len(_k)].isalnum() and not (_bl[len(_k)].isdigit() and _k in ("input", "read", "next", "close", "local", "write", "put")):
                 _rest = body.strip()[len(_k):]
+                if "(" in _rest and _k in ("read", "input", "system") and _rest.rstrip().endswith("$)"):
+                    break       # a string index does not fit READ str(i): it is a call
                 if "(" in _rest and _k in ("read", "input", "system") and re.match(r"[A-Za-z][A-Za-z0-9_.]*\(", _rest):
                     # READ str(i): the editors read a bare undeclared array element
                     globals()["_CURRENT_DECLARED_ARRAYS"] = _CURRENT_DECLARED_ARRAYS | {_rest.split("(")[0].lower()}
@@ -2863,7 +2865,7 @@ def encode_line(
         _new_kw = _gb2.GLUED_ASG_378 - _gb2.GLUED_ASG_36
         _bl2 = body.strip().lower()
         for _k in sorted(_new_kw, key=len, reverse=True):
-            if _bl2.startswith(_k) and len(_bl2) > len(_k) and _bl2[len(_k)].isalnum():
+            if _bl2.startswith(_k) and len(_bl2) > len(_k) and _bl2[len(_k)].isalpha():
                 body = body.strip()[:len(_k)] + " " + body.strip()[len(_k):]
                 break
 
