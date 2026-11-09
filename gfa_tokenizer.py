@@ -711,6 +711,7 @@ _NEG_INT_ARG_RE = re.compile(
     re.IGNORECASE,
 )
 _STMT_ARGS_MODE = False   # tokenizing the argument list of a plain keyword statement
+_FORCE_NEG_INT = False    # argument list split off a GEM-style call: a lone '-n' there is a plain int
 _TRAP_STMT_LCP_378 = 0    # 960 VOID vs 964 ~ trap-arg -1 encoding differs
 _ON_MENU_ARGS_378 = False  # ON MENU IBOX/OBOX arg list (idx 0 / 0x21 float prefix)
 _ON_MENU_EXPR_378 = False  # ON MENU args include float # expressions
@@ -771,7 +772,7 @@ def _enclosing_float_ctx(text: str, pos: int) -> bool:
 
 def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bool = False, bare_word_is_label: bool = False, seed_binary_arith_op: bool = False, seed_force_float_literal: bool = False, assume_not_first: bool = False, seed_zero_filler: bool = True, base_off: int | None = None) -> bytes:
     global _EXEC_ARG_MODE, _EXEC_SFT_378, _EXEC_LAST_ARG_378, _EXEC_ARG_SIMPLE_378
-    global _VRC_COPY_378, _VRC_COPY_LAST, _VRC_COPY_AFTER_TO, _TEXT_596_LAST, _VRC_MEMBER_ARITH_TAIL, _CALL_ARG_MODE
+    global _VRC_COPY_378, _VRC_COPY_LAST, _VRC_COPY_AFTER_TO, _TEXT_596_LAST, _VRC_MEMBER_ARITH_TAIL, _CALL_ARG_MODE, _FORCE_NEG_INT
     global _DEFFN_COMMA_AFTER_PAREN
     global _CALL_378_PRIOR_ARG_PLUS_LIT, _CALL_378_TOP_COMMA_POS, _ASSIGN_RHS_378, _ON_MENU_ARGS_378, _ON_MENU_EXPR_378
     global _PERSIST_FORCE_FLOAT, _TRAP_STMT_LCP_378
@@ -1709,6 +1710,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     and peek[0] <= 2147483647
                     and (
                         _NEG_INT_ARG_RE.search(text, 0, pos)
+                        or (_FORCE_NEG_INT and text[:pos].rstrip()[-1:] in ("", ","))
                         or (
                             (_CALL_ARG_MODE or _STMT_ARGS_MODE)
                             and (
@@ -2138,9 +2140,19 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     # '&X110000') needs the pair's own even-code filler
                     # (0xce), not the plain 0x00 this call's normal
                     # default would otherwise use.
-                    out += tokenize_expr(prefix, 0, len(prefix), pool, array_open=True, seed_zero_filler=False, base_off=base_off + len(out))
+                    _prev_fn = _FORCE_NEG_INT
+                    _FORCE_NEG_INT = TOKENIZE_TARGET == "378"
+                    try:
+                        out += tokenize_expr(prefix, 0, len(prefix), pool, array_open=True, seed_zero_filler=False, base_off=base_off + len(out))
+                    finally:
+                        _FORCE_NEG_INT = _prev_fn
                     out.append(PFT_TEXT_TO_CODE[","])
-                out += tokenize_expr(arg_parts[-1], 0, len(arg_parts[-1]), pool, array_open=True, base_off=base_off + len(out))
+                _prev_fn = _FORCE_NEG_INT
+                _FORCE_NEG_INT = TOKENIZE_TARGET == "378"
+                try:
+                    out += tokenize_expr(arg_parts[-1], 0, len(arg_parts[-1]), pool, array_open=True, base_off=base_off + len(out))
+                finally:
+                    _FORCE_NEG_INT = _prev_fn
                 out.append(PFT_TEXT_TO_CODE[")"])
                 pos = p2
                 paren_depth -= 1
@@ -2712,6 +2724,7 @@ def _split_trailing_comment(text: str) -> tuple[str, str | None]:
         looks_like_sigil = (
             re.search(r"[A-Za-z_][A-Za-z0-9_.]*$", text[:i]) is not None
             and re.search(r"&[HOX][0-9A-Fa-f]*$", text[:i], re.IGNORECASE) is None
+            and re.search(r"(?:FALSE|TRUE)$", text[:i], re.IGNORECASE) is None   # constants take no sigil
         )
         if looks_like_sigil:
             continue
