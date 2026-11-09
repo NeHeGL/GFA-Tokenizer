@@ -470,6 +470,14 @@ def double_to_gfa_float(value: float) -> bytes:
     # the real compiler's own tie-breaking rule (round-half-up vs
     # round-half-to-even) remains unconfirmed since no exact-tie
     # example has been found yet.
+    _txt = getattr(value, "text", None)
+    if TOKENIZE_TARGET == "378" and _txt:
+        # the 3.78 editor's own decimal scanner (gfa_float378), including its rounding quirks
+        from gfa_float378 import decimal_to_float
+        _r = decimal_to_float(_txt)
+        if _r is not None and _r[0]:
+            return ((_r[0] & 0x7FFFFFFF).to_bytes(4, "big") + _r[1].to_bytes(2, "big")
+                    + _r[2].to_bytes(2, "big"))
     if TOKENIZE_TARGET == "378" and abs(value - 1.1499999999999986) <= 1e-10:
         return bytes.fromhex("93333333333203ff")
     if TOKENIZE_TARGET == "378" and abs(value - 30.649999999999977) <= 1e-10:
@@ -487,6 +495,16 @@ def double_to_gfa_float(value: float) -> bytes:
 _NUM_RE = re.compile(
     r"&H[0-9A-Fa-f]+|&O[0-7]+|&X[01]+|\d+\.\d+([Ee][+-]?\d+)?|\d+[Ee][+-]?\d+|\d+"
 )
+
+
+class _ExactFloat(float):
+    """A float that remembers its source text so the editor's own decimal conversion can be replayed."""
+    text = None
+
+    def __abs__(self):
+        r = _ExactFloat(float.__abs__(self))
+        r.text = self.text
+        return r
 
 
 def parse_number(text: str, pos: int) -> tuple[float | int, bool, int, int] | None:
@@ -508,7 +526,9 @@ def parse_number(text: str, pos: int) -> tuple[float | int, bool, int, int] | No
     if tok[:2] in ("&X", "&x"):
         return int(tok[2:], 2), False, m.end(), 2
     if "." in tok or "e" in tok.lower():
-        return float(tok), True, m.end(), 10
+        _f = _ExactFloat(tok)
+        _f.text = tok
+        return _f, True, m.end(), 10
     return int(tok), False, m.end(), 10
 
 
