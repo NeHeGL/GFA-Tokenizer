@@ -721,6 +721,27 @@ _DECL_PARAMS_MODE = False  # tokenizing a PROCEDURE/FUNCTION parameter list
 _FLOAT_ARG_FUNCS = frozenset("ABS SGN INT FIX FRAC SQR SIN COS TAN ATN EXP LOG LOG10 ROUND TRUNC RANDOM MAX MIN EXEC".split())
 
 
+def _innermost_paren_name(text: str, pos: int):
+    """Name before the innermost unclosed '(' ahead of pos: None = no open paren, '' = plain group."""
+    depth = 0
+    i = pos - 1
+    while i >= 0:
+        c = text[i]
+        if c in ")}":
+            depth += 1
+        elif c in "({":
+            if depth == 0:
+                if c == "{":
+                    return "{"
+                j = i
+                while j > 0 and text[j - 1] not in " \t,()+-*/^=<>;:\\{}'\"":
+                    j -= 1
+                return text[j:i]
+            depth -= 1
+        i -= 1
+    return None
+
+
 def _enclosing_float_ctx(text: str, pos: int) -> bool:
     """True when the innermost unclosed '(' before pos is a plain grouping paren, or the
     call paren of a float-argument function (hex/int literals inside are packed floats)."""
@@ -1079,7 +1100,8 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # the last two bytes negated.
                 _sv = value - (1 << 32) if value >= (1 << 31) else value
                 float_bytes = bytearray(double_to_gfa_float(float(abs(_sv))))
-                float_bytes[0] |= 0x80
+                if _sv != 0:
+                    float_bytes[0] |= 0x80
                 if _sv < 0:
                     _tail = (-int.from_bytes(float_bytes[6:8], "big")) & 0xFFFF
                     float_bytes[6:8] = _tail.to_bytes(2, "big")
@@ -1127,7 +1149,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 else:
                     out.append(223)
                 out += float_bytes
-            elif was_pending_unary_minus or is_float or was_force_float_literal or _PERSIST_FORCE_FLOAT:
+            elif was_pending_unary_minus or is_float or was_force_float_literal or (_PERSIST_FORCE_FLOAT and _innermost_paren_name(text, pos) in (None, "")):
                 # pft 219 (a plain packed float with no sign byte) is
                 # NEVER actually used by the real compiler for a bare
                 # literal -- confirmed 2026-08-25 via TESTVEX.GFA, a real
@@ -2855,7 +2877,10 @@ def encode_line(
     # line, "$m1000000".
     if body.startswith("$"):
         push16(out, 1644)
-        out += body[1:].encode("latin1", errors="replace")
+        _dir = body[1:]
+        if _dir.startswith(" "):
+            _dir = _dir[1:]
+        out += _dir.encode("latin1", errors="replace")
         out.append(0x0D)
         if len(out) & 1:
             out.append(0)
@@ -2866,7 +2891,10 @@ def encode_line(
     # blocks embedded directly in a listing (e.g. ".ifndef X" / ".endif").
     if body.startswith("."):
         push16(out, 1016)
-        out += body[1:].encode("latin1", errors="replace")
+        _dir = body[1:]
+        if _dir.startswith(" "):
+            _dir = _dir[1:]        # the editor drops one space after the dot (ed378)
+        out += _dir.encode("latin1", errors="replace")
         out.append(0x0D)
         if len(out) & 1:
             out.append(0)
@@ -4175,6 +4203,8 @@ def encode_line(
             _tparts = _split_top_level_commas(rest.strip())
             if len(_tparts) < 4:
                 lcp = 596
+        if lcp == 1172 and len(_split_top_level_commas(rest.strip())) >= 5:
+            lcp = 1176       # PCIRCLE with clip radii (5 args)
         if lcp == 1164 and len(_split_top_level_commas(rest.strip())) >= 5:
             lcp = 1168       # CIRCLE with w1#,w2# clip radii
         if lcp == 1180 and len(_split_top_level_commas(rest.strip())) >= 6:
@@ -4662,8 +4692,6 @@ def encode_line(
                     if _ti == len(_tparts) - 1 and _marker_last:
                         out.append(55)
                     out += tokenize_expr(_tp, 0, len(_tp), pool)
-                if _marker_last and lcp == 596 and len(out) % 2 == 1:
-                    out.append(0)
             elif lcp == 1228 and rest.lstrip().startswith("("):
                 # OUT (chan),a,b,c -- parenthesis channel form keeps lcp 1228;
                 # the parenthesised channel is a packed float (BBS_CHAT.GFA).
