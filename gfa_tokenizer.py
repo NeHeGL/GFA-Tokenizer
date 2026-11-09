@@ -2841,7 +2841,10 @@ def encode_line(
         for _k in sorted(_glued, key=len, reverse=True):
             if _bl.startswith(_k) and len(_bl) > len(_k) and _bl[len(_k)].isalnum() and not (_bl[len(_k)].isdigit() and _k in ("input", "read", "next", "close", "local", "write", "put")):
                 _rest = body.strip()[len(_k):]
-                if "(" in _rest and _k not in getattr(_gb, "GLUED_STR_" + _t):
+                if "(" in _rest and _k in ("read", "input", "system") and re.match(r"[A-Za-z][A-Za-z0-9_.]*\(", _rest):
+                    # READ str(i): the editors read a bare undeclared array element
+                    globals()["_CURRENT_DECLARED_ARRAYS"] = _CURRENT_DECLARED_ARRAYS | {_rest.split("(")[0].lower()}
+                elif "(" in _rest and _k not in getattr(_gb, "GLUED_STR_" + _t):
                     break       # 'getchr(ch$)': the argument list does not fit the keyword -> a call
                 if _k in getattr(_gb, "GLUED_STR_" + _t) and not _rest.endswith("$"):
                     _rest = '"' + _rest + '"'           # DIR str -> DIR "str": the text is a string literal
