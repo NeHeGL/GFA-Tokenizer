@@ -2402,7 +2402,14 @@ def _try_bare_int_literal_rhs(rhs: str) -> bytes | None:
 
 
 def _array_index_is_simple(index_expr: str) -> bool:
-    return bool(re.match(r"^\s*\d+\s*$", index_expr))
+    """False when the 3.78 editor encodes a bare-integer value with the odd+filler
+    form: a nested index (parentheses), or several dimensions whose last one is
+    not a plain number (ed378 probe: a%(x%,y%)=5, a%(a%(1))=5 -> 201; a%(x%)=1,
+    a%(x%,0)=1 -> plain 200)."""
+    if "(" in index_expr:
+        return False
+    parts = index_expr.split(",")
+    return len(parts) < 2 or bool(re.match(r"^\s*\d+\s*$", parts[-1]))
 
 
 def _array_value(
@@ -2459,10 +2466,9 @@ def _try_bare_int_literal_array_value(rhs: str, *, simple_index: bool = False) -
         return None
     out = bytearray()
     v = int(m.group(1)) & 0xFFFFFFFF
-    if TOKENIZE_TARGET == "378" and v == 1 and not simple_index:
-        # 3D2_FIX nested index (used%(tri%(tri%,1))=1); simple r%(0)=1 uses 200.
+    if TOKENIZE_TARGET == "378" and not simple_index:
         out.append(201)
-        out.append(200)
+        out.append(0)
     else:
         out.append(200)
     push32(out, v)
