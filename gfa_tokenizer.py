@@ -812,6 +812,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
     real_arg_paren_depth = 0
     real_arg_funcs: list[str] = []   # which function opened each real-argument paren
     pstack: list = []                # every open '(' : the real-argument function name, or None
+    arr_levels: list = []            # len(pstack) right after each array-reference '(' (no paren_depth)
     # General "inside any function-call/grouping parens" depth counter
     # (see its own use-site docstring below).
     paren_depth = 0
@@ -1349,6 +1350,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 push16(out, idx)
             pos = nm.end() + 1
             pstack.append(None)
+            arr_levels.append(len(pstack))
             array_open = True
             zero_filler = True
             last_was_string = False
@@ -1629,6 +1631,9 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             elif matched.endswith("{"):
                 # memory-read braces yield a number, except CHAR{ (a string)
                 rstack.append(matched.upper().startswith("CHAR{"))
+            elif matched == ")" and arr_levels and pstack and arr_levels[-1] == len(pstack):
+                arr_levels.pop()
+                pstack.pop()          # closes an array reference (it never counted in paren_depth)
             elif matched == ")" and paren_depth > 0:
                 paren_depth -= 1
                 if pstack:
@@ -2348,6 +2353,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 zero_filler = not (_v378_addr_index and _ASSIGN_RHS_378)
                 rstack.append(type_ in STRING_VST_TYPES)
                 pstack.append(None)
+                arr_levels.append(len(pstack))
             continue
         # This used to fall through to a "last resort: bare identifier is
         # a LABEL reference" branch here, on the theory that parse_var_ref
@@ -2824,6 +2830,25 @@ def encode_line(
     out = bytearray()
     _LINE_OUT = out
     _CASE_MODE = re.match(r"^\s*CASE\b", body, re.IGNORECASE) is not None
+
+    if re.fullmatch(r"[A-Za-z][A-Za-z0-9_.]*[%$&|!#]?(\(.*\))?", body.strip()) and body.strip().lower().split("(")[0] not in _USER_PROC_NAMES:
+        # the editors split a leading statement keyword off a glued identifier:
+        # 'colorize' -> COLOR ize, 'readstr' -> READ str (gen_bare_kw.py lists the keywords)
+        import gfa_bare_kw as _gb
+        _t = "378" if TOKENIZE_TARGET == "378" else "36"
+        _glued = getattr(_gb, "GLUED_KW_" + _t)
+        _bl = body.strip().lower()
+        for _k in sorted(_glued, key=len, reverse=True):
+            if _bl.startswith(_k) and len(_bl) > len(_k) and _bl[len(_k)].isalnum() and not (_bl[len(_k)].isdigit() and _k in ("input", "read", "next", "close", "local", "write", "put")):
+                _rest = body.strip()[len(_k):]
+                if "(" in _rest and _k not in getattr(_gb, "GLUED_STR_" + _t):
+                    break       # 'getchr(ch$)': the argument list does not fit the keyword -> a call
+                if _k in getattr(_gb, "GLUED_STR_" + _t) and not _rest.endswith("$"):
+                    _rest = '"' + _rest + '"'           # DIR str -> DIR "str": the text is a string literal
+                elif _k in getattr(_gb, "GLUED_CHAN_" + _t):
+                    _rest = "#" + _rest                 # CLOSE x -> CLOSE #x
+                body = body.strip()[:len(_k)] + " " + _rest
+                break
 
     if body == "":
         if comment is not None:
