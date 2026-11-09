@@ -1741,6 +1741,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                             and _prev == ","
                             and not _VRC_COPY_378
                             and not _CALL_ARG_MODE
+                            and False
                         )
                         or _void_c8
                     ):
@@ -2081,7 +2082,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 pstack.append(None)         # also 'LOF(#' style entries that do not end in '('
             if matched_upper.endswith(("(", "{")):
                 rstack.append(matched_upper.rstrip("(").endswith("$") if matched_upper.endswith("(") else False)
-            elif "(" in matched_upper:
+            elif "(" in matched_upper and not matched_upper.endswith(")"):
                 rstack.append(matched_upper.rstrip("(#").endswith("$"))     # 'LOF(#' ...: balanced with its ')'
             # Same fix as the GFAPFT keyword branch above: a match
             # ending in '(' is a function call's own OPENING paren, not
