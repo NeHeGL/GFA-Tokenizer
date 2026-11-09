@@ -2139,8 +2139,8 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                         if i > 0 and not _EXEC_SFT_378:
                             out.append(PFT_TEXT_TO_CODE[","])
                         ps = part.strip()
-                        if i == 0 and ps in ("0", "1"):
-                            out.append(184 if ps == "0" else 185)
+                        if i == 0 and ps == "0":
+                            out.append(184)
                             if _EXEC_SFT_378 and len(_arg_parts) > 1:
                                 out.append(0x21)
                         else:
@@ -2163,7 +2163,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                             try:
                                 out += tokenize_expr(
                                     part, 0, len(part), pool, base_off=base_off + len(out),
-                                    seed_force_float_literal=_EXEC_SFT_378 and i == 0 and ps.isdigit(),
+                                    seed_force_float_literal=i == 0 and ps.isdigit(),
                                 )
                                 if (
                                     _EXEC_SFT_378
@@ -3672,7 +3672,7 @@ def encode_line(
             # 10' (no STEP): TO's value (10) is 'c8 00 00 00 0a', NOT
             # pft 223 -- applying this unconditionally regressed that
             # case, so it's gated on step_expr being present.
-            out += tokenize_expr(to_expr, 0, len(to_expr), pool, seed_binary_arith_op=step_expr is not None, assume_not_first=step_expr is None)
+            out += (_neg_plain_literal(to_expr, len(out)) if step_expr is None else None) or tokenize_expr(to_expr, 0, len(to_expr), pool, seed_binary_arith_op=step_expr is not None, assume_not_first=step_expr is None)
             if step_expr is not None:
                 out.append(PFT_TEXT_TO_CODE["STEP"])
                 # STEP's own value is a plain integer, sign baked directly
@@ -3712,7 +3712,7 @@ def encode_line(
             out += tokenize_expr(start_expr, 0, len(start_expr), pool, array_open=True,
                                  seed_binary_arith_op=re.match(r"^\s*-?\d+\s*$", start_expr) is not None)
             out.append(PFT_TEXT_TO_CODE["DOWNTO"])
-            out += tokenize_expr(to_expr, 0, len(to_expr), pool)
+            out += _neg_plain_literal(to_expr, len(out)) or tokenize_expr(to_expr, 0, len(to_expr), pool)
             _append_comment(out, comment)
             return bytes(out)
 
@@ -4512,12 +4512,13 @@ def encode_line(
                     if i > 0:
                         out.append(PFT_TEXT_TO_CODE[","])
                     part_stripped = part.strip()
-                    if i == 0 and part_stripped in ("0", "1"):
-                        out.append(184 if part_stripped == "0" else 185)
+                    if i == 0 and part_stripped == "0":
+                        out.append(184)
                     else:
                         _EXEC_ARG_MODE = True
                         try:
-                            out += tokenize_expr(part, 0, len(part), pool)
+                            out += tokenize_expr(part, 0, len(part), pool,
+                                                 seed_force_float_literal=(i == 0 and part_stripped.isdigit()))
                         finally:
                             _EXEC_ARG_MODE = False
             elif lcp in (400, 408):
