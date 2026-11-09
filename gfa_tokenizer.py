@@ -771,7 +771,7 @@ def _enclosing_float_ctx(text: str, pos: int) -> bool:
 
 def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bool = False, bare_word_is_label: bool = False, seed_binary_arith_op: bool = False, seed_force_float_literal: bool = False, assume_not_first: bool = False, seed_zero_filler: bool = True, base_off: int | None = None) -> bytes:
     global _EXEC_ARG_MODE, _EXEC_SFT_378, _EXEC_LAST_ARG_378, _EXEC_ARG_SIMPLE_378
-    global _VRC_COPY_378, _VRC_COPY_LAST, _VRC_COPY_AFTER_TO, _TEXT_596_LAST, _VRC_MEMBER_ARITH_TAIL
+    global _VRC_COPY_378, _VRC_COPY_LAST, _VRC_COPY_AFTER_TO, _TEXT_596_LAST, _VRC_MEMBER_ARITH_TAIL, _CALL_ARG_MODE
     global _DEFFN_COMMA_AFTER_PAREN
     global _CALL_378_PRIOR_ARG_PLUS_LIT, _CALL_378_TOP_COMMA_POS, _ASSIGN_RHS_378, _ON_MENU_ARGS_378, _ON_MENU_EXPR_378
     global _PERSIST_FORCE_FLOAT, _TRAP_STMT_LCP_378
@@ -1384,7 +1384,12 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     cargs = text[pos + 1 : close - 1]
                     out.append(_CALL_STRING_OPEN)      # the call's '(' is 9d
                     if cargs.strip():
-                        out += tokenize_expr(cargs, 0, len(cargs), pool, base_off=base_off + len(out))
+                        _prev_cam = _CALL_ARG_MODE
+                        _CALL_ARG_MODE = TOKENIZE_TARGET == "378" or _CALL_ARG_MODE
+                        try:
+                            out += tokenize_expr(cargs, 0, len(cargs), pool, base_off=base_off + len(out))
+                        finally:
+                            _CALL_ARG_MODE = _prev_cam
                     out.append(PFT_TEXT_TO_CODE[")"])
                     pos = close
                 last_was_string = False
