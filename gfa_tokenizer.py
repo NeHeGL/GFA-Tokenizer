@@ -1902,6 +1902,8 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     out.append(0x00)
                 else:
                     out.append(_opcode)
+                if matched == "==":
+                    just_saw_binary_arith_op = True      # literal after '==' is a packed float (ed378)
                 if matched.upper() in ("L:", "W:"):
                     # Size-cast markers for GEMDOS/XBIOS/BIOS call args
                     # (confirmed real syntax, GFA_BASIC_Version_3_
@@ -1968,7 +1970,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     # NOT every function (FACT(/STR$(/SUCC(/etc. confirmed
                     # NOT wanting this -- see PFT_REAL_ARG_FUNCTIONS'
                     # own comment), so only this specific confirmed set.
-                    if op_key in WORD_OPERATORS or matched.upper() in PFT_REAL_ARG_FUNCTIONS:
+                    if op_key in WORD_OPERATORS or op_key == "==" or matched.upper() in PFT_REAL_ARG_FUNCTIONS:
                         just_saw_binary_arith_op = True
                     if matched.upper() in PFT_REAL_ARG_FUNCTIONS and matched.endswith("("):
                         real_arg_paren_depth += 1
@@ -2682,7 +2684,7 @@ def _split_trailing_comment(text: str) -> tuple[str, str | None]:
         # trailing comment glued directly onto a hex literal, which was
         # being misdetected as a sigil use on a variable named "h8b".
         looks_like_sigil = (
-            re.search(r"[A-Za-z_][A-Za-z0-9_]*$", text[:i]) is not None
+            re.search(r"[A-Za-z_][A-Za-z0-9_.]*$", text[:i]) is not None
             and re.search(r"&[HOX][0-9A-Fa-f]*$", text[:i], re.IGNORECASE) is None
         )
         if looks_like_sigil:
@@ -2810,7 +2812,8 @@ def encode_line(
 
     global _LINE_OUT, _CASE_MODE, _BRACE_FIRST, _STMT_ARGS_MODE, _EXEC_ARG_MODE, _MID_SUBSTR_ASSIGN
     global _VRC_MEMBER_ARITH_TAIL, _ASSIGN_RHS_378, _ON_MENU_ARGS_378, _ON_MENU_EXPR_378
-    global _TRAP_STMT_LCP_378
+    global _TRAP_STMT_LCP_378, _DEFFN_COMMA_AFTER_PAREN
+    _DEFFN_COMMA_AFTER_PAREN = False      # per-line state must not leak from the previous line
     out = bytearray()
     _LINE_OUT = out
     _CASE_MODE = re.match(r"^\s*CASE\b", body, re.IGNORECASE) is not None
