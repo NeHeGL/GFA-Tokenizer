@@ -1069,6 +1069,13 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # (ABS(5), MAX(y%,&H40000), NOT (32768)): float literal form (ed378 probe)
                 first_lit_op = True
                 was_binary_arith_op = True
+            elif (TOKENIZE_TARGET == "378" and base in (16, 8, 2) and out and out[-1] == 30
+                    and text[:pos].rstrip().endswith("-")
+                    and text[:pos].rstrip()[:-1].rstrip()[-1:] in ("(", ",")
+                    and _enclosing_float_ctx(text, pos)):
+                # '-&H40000' as a float-function argument: opcode 30 + the hex packed float
+                first_lit_op = True
+                was_binary_arith_op = True
             if not is_float and not was_pending_unary_minus and (
                 (was_first_token and _BRACE_FIRST) or text[:pos].rstrip().endswith("{")
             ):
@@ -1683,7 +1690,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 peek = parse_number(text, newpos)
                 if (
                     peek is not None
-                    and peek[3] == 10
+                    and (peek[3] == 10 or (TOKENIZE_TARGET == "378" and _NEG_INT_ARG_RE.search(text, 0, pos)))
                     and not peek[1]
                     and peek[0] <= 2147483647
                     and (
@@ -1731,7 +1738,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                         push32(out, 0xFFFFFFFF)
                     else:
                         _emit_int_literal(
-                            out, base_off + len(out), 10, (-peek[0]) & 0xFFFFFFFF, 0
+                            out, base_off + len(out), peek[3], (-peek[0]) & 0xFFFFFFFF, 0
                         )
                     pos = peek[2]
                     just_saw_value = True
