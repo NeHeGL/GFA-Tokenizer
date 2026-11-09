@@ -4848,21 +4848,24 @@ def encode_line(
                     else:
                         out += tokenize_expr(ps, 0, len(ps), pool)
             elif lcp == 1664 and TOKENIZE_TARGET == "378":
-                # WRITE #ch,long|,...,long| — channel list uses 0x37 before
-                # each byte type-9 ref with index 0 (XP50BNK3.GFA oracle).
-                parts = _split_top_level_commas(rest.strip())
-                out += tokenize_expr(parts[0], 0, len(parts[0]), pool)
-                for part in parts[1:]:
-                    out.append(PFT_TEXT_TO_CODE[","])
-                    ps = part.strip()
-                    vm = re.match(r"^([A-Za-z_][A-Za-z0-9_.]*)\|\s*$", ps)
-                    if vm:
-                        pool.get_or_add(9, vm.group(1))
-                        out.append(0x37)
-                        out.append(224 + 9)
-                        out.append(0x00)
-                    else:
-                        out += tokenize_expr(ps, 0, len(ps), pool)
+                # WRITE [#ch{,;}] items: every non-string item carries the invisible numeric
+                # marker (0x37), exactly like PRINT items (ed378 probes, XP50BNK3/landmine).
+                _witems = _split_print_items(rest.strip())
+                for _wi, _wc in enumerate(_witems):
+                    if _wc in (",", ";"):
+                        out += tokenize_expr(_wc, 0, len(_wc), pool)
+                    elif _wi == 0 and _wc.lstrip().startswith("#"):
+                        _wch = _wc.lstrip()[1:]
+                        if _wch.strip().isdigit() and _wi + 1 < len(_witems) and _witems[_wi + 1] == ";":
+                            out.append(PFT_TEXT_TO_CODE["#"])
+                            out += tokenize_expr(_wch, 0, len(_wch), pool, seed_binary_arith_op=True,
+                                                 base_off=len(out))       # '#1;' channel is a float
+                        else:
+                            out += tokenize_expr(_wc, 0, len(_wc), pool)
+                    elif _wc.strip():
+                        if not _expr_starts_string(_wc):
+                            out.append(55)
+                        out += tokenize_expr(_wc, 0, len(_wc), pool)
             else:
                 _STMT_ARGS_MODE = True
                 try:
