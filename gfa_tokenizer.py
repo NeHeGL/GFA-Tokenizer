@@ -4068,6 +4068,12 @@ def encode_line(
         return bytes(out)
 
     kw_lcp = _match_leading_keyword(body)
+    if kw_lcp is not None and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.]*", body.strip()):
+        # a lone keyword that needs arguments is a PROCEDURE CALL to both editors
+        # (bare 'mouse', 'text', 'sprite' ...; ed36/ed378 probes, tools/gen_bare_kw.py)
+        from gfa_bare_kw import BARE_PROC_CALL_36, BARE_PROC_CALL_378
+        if body.strip().lower() in (BARE_PROC_CALL_378 if TOKENIZE_TARGET == "378" else BARE_PROC_CALL_36):
+            kw_lcp = None
     if kw_lcp is not None:
         lcp, rest_start = kw_lcp
         rest = body[rest_start:]
