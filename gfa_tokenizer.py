@@ -707,7 +707,7 @@ _LIT_THEN_OP_RE = re.compile(r"\s*(?:[-+*/^=<>;\\]|(?:AND|OR|XOR|MOD|DIV|EQV|IMP
 _BRACE_FIRST = False   # tokenizing the address of a memory-write statement CARD{addr}=...
 _CASE_MODE = False   # encoding a CASE line: short string literals use the 4-byte form
 _NEG_INT_ARG_RE = re.compile(
-    r"(?:\bL:|\bW:|\bMALLOC\(|\b(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|~\s*(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|\bKBSHIFT\(|\bC:[A-Za-z_][A-Za-z0-9_.]*[%&|!#]?\(|\b(?:AND|OR|XOR|INP|FSFIRST|MUL|DIV)\((?:(?:[^()]|\((?:[^()]|\([^()]*\))*\))*,)?|\b(?:MKL|MKI|CHR)\$\(|\b(?:RELSEEK|SEEK)\s*#\s*\d+\s*,\s*|\b[A-Za-z]+_[A-Za-z0-9_]*\((?:[^()]*,)?)\s*$",
+    r"(?:\bL:|\bW:|\bMALLOC\(|\b(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|~\s*(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|\bKBSHIFT\(|\bC:[A-Za-z_][A-Za-z0-9_.]*[%&|!#]?\(|\b(?:AND|OR|XOR|INP|FSFIRST|MUL|DIV)\((?:(?:[^()]|\((?:[^()]|\([^()]*\))*\))*,)?|\b(?:MKL|MKI|CHR|STR)\$\(|\b(?:LEFT|RIGHT|MID|STR)\$\((?:[^()]|\([^()]*\))*,\s*|\b(?:RELSEEK|SEEK)\s*#\s*\d+\s*,\s*|\b[A-Za-z]+_[A-Za-z0-9_]*\((?:[^()]*,)?)\s*$",
     re.IGNORECASE,
 )
 _STMT_ARGS_MODE = False   # tokenizing the argument list of a plain keyword statement
@@ -741,6 +741,15 @@ def _innermost_paren_name(text: str, pos: int):
             depth -= 1
         i -= 1
     return None
+
+
+def _in_array_subscript(text: str, pos: int) -> bool:
+    """True when the innermost open '(' belongs to a sigil-suffixed array name (not a builtin)."""
+    name = _innermost_paren_name(text, pos)
+    if not name or name[-1] not in "%&|!#$":
+        return False
+    key = name.upper() + "("
+    return key not in PFT_TEXT_TO_CODE and key not in SFT_TEXT_TO_CODE
 
 
 def _enclosing_float_ctx(text: str, pos: int) -> bool:
@@ -1711,6 +1720,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     and (
                         _NEG_INT_ARG_RE.search(text, 0, pos)
                         or (_FORCE_NEG_INT and text[:pos].rstrip()[-1:] in ("", ","))
+                        or (TOKENIZE_TARGET == "378" and text[:pos].rstrip()[-1:] in ("(", ",") and _in_array_subscript(text, pos))
                         or (
                             (_CALL_ARG_MODE or _STMT_ARGS_MODE)
                             and (
