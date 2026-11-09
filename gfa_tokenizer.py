@@ -4631,7 +4631,14 @@ def encode_line(
                 _STMT_ARGS_MODE = True
                 _TRAP_STMT_LCP_378 = lcp
                 try:
-                    out += tokenize_expr(
+                    if lcp == 960 and re.match(r"^\s*-?\d+\s*$", rest):
+                        # VOID <bare integer> is a float expression in 3.78 (0 -> b8,
+                        # 5 -> dd 00 <packed float>; ed378 oracle), unlike '~5'.
+                        _STMT_ARGS_MODE = False
+                        out += tokenize_expr(rest.strip(), 0, len(rest.strip()), pool,
+                                             seed_force_float_literal=True)
+                    else:
+                      out += tokenize_expr(
                         rest, 0, len(rest), pool,
                         seed_zero_filler=False,
                         assume_not_first=True,
