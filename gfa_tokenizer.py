@@ -707,7 +707,7 @@ _LIT_THEN_OP_RE = re.compile(r"\s*(?:[-+*/^=<>;\\]|(?:AND|OR|XOR|MOD|DIV|EQV|IMP
 _BRACE_FIRST = False   # tokenizing the address of a memory-write statement CARD{addr}=...
 _CASE_MODE = False   # encoding a CASE line: short string literals use the 4-byte form
 _NEG_INT_ARG_RE = re.compile(
-    r"(?:\bL:|\bW:|\bMALLOC\(|\b(?:XBIOS|GEMDOS|BIOS)\((?:[^()]*,)?|~\s*(?:XBIOS|GEMDOS|BIOS)\((?:[^()]*,)?|\bKBSHIFT\(|\b(?:AND|OR|XOR|INP)\((?:[^()]*,)?|\b[A-Za-z]+_[A-Za-z0-9_]*\((?:[^()]*,)?)\s*$",
+    r"(?:\bL:|\bW:|\bMALLOC\(|\b(?:XBIOS|GEMDOS|BIOS)\((?:[^()]*,)?|~\s*(?:XBIOS|GEMDOS|BIOS)\((?:[^()]*,)?|\bKBSHIFT\(|\b(?:AND|OR|XOR|INP|FSFIRST)\((?:[^()]*,)?|\b[A-Za-z]+_[A-Za-z0-9_]*\((?:[^()]*,)?)\s*$",
     re.IGNORECASE,
 )
 _STMT_ARGS_MODE = False   # tokenizing the argument list of a plain keyword statement
@@ -718,7 +718,7 @@ _PERSIST_FORCE_FLOAT = False  # seed_force_float_literal for whole expression
 _DECL_PARAMS_MODE = False  # tokenizing a PROCEDURE/FUNCTION parameter list
 
 
-_FLOAT_ARG_FUNCS = frozenset("ABS SGN INT FIX FRAC SQR SIN COS TAN ATN EXP LOG LOG10 ROUND TRUNC RANDOM MAX MIN".split())
+_FLOAT_ARG_FUNCS = frozenset("ABS SGN INT FIX FRAC SQR SIN COS TAN ATN EXP LOG LOG10 ROUND TRUNC RANDOM MAX MIN EXEC".split())
 
 
 def _enclosing_float_ctx(text: str, pos: int) -> bool:
@@ -1662,6 +1662,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     peek is not None
                     and peek[3] == 10
                     and not peek[1]
+                    and peek[0] <= 2147483647
                     and (
                         _NEG_INT_ARG_RE.search(text, 0, pos)
                         or (
@@ -2139,6 +2140,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                             try:
                                 out += tokenize_expr(
                                     part, 0, len(part), pool, base_off=base_off + len(out),
+                                    seed_force_float_literal=_EXEC_SFT_378 and i == 0 and ps.isdigit(),
                                 )
                                 if (
                                     _EXEC_SFT_378
@@ -2461,6 +2463,21 @@ def _try_bare_int_literal_rhs(rhs: str) -> bytes | None:
     out.append(201)
     out.append(200)
     push32(out, int(m.group(1)))
+    return bytes(out)
+
+
+def _neg_plain_literal(expr: str, pos: int) -> bytes | None:
+    """'-N' as one plain integer literal (3.78: CARD{a%}=-1, MUL x&,-1): even code at an odd
+    offset, odd code + even-code filler at an even offset, value as 32-bit two's complement."""
+    m = re.fullmatch(r"\s*-(\d+)\s*", expr)
+    if not m or not 0 < int(m.group(1)) <= 2147483647:
+        return None
+    out = bytearray()
+    if pos % 2 == 0:
+        out += bytes((201, 200))
+    else:
+        out.append(200)
+    push32(out, (-int(m.group(1))) & 0xFFFFFFFF)
     return bytes(out)
 
 
@@ -3157,7 +3174,7 @@ def encode_line(
         out += tokenize_expr(addr_expr, 0, len(addr_expr), pool)
         _BRACE_FIRST = False
         out.append(PFT_TEXT_TO_CODE["}="])
-        out += tokenize_expr(value_expr, 0, len(value_expr), pool)
+        out += _neg_plain_literal(value_expr, len(out)) or tokenize_expr(value_expr, 0, len(value_expr), pool)
         _append_comment(out, comment)
         return bytes(out)
 
@@ -3788,8 +3805,8 @@ def encode_line(
             # The header's own decode already appends "," after the
             # variable (see ARITH_STMT_LCP's docstring) -- no separate
             # comma token needed here. A float target stores its value as a float.
-            out += tokenize_expr(value_expr, 0, len(value_expr), pool,
-                                 seed_force_float_literal=type_ in (0, 3))
+            out += (_neg_plain_literal(value_expr, len(out)) if type_ not in (0, 3) else None) or tokenize_expr(
+                value_expr, 0, len(value_expr), pool, seed_force_float_literal=type_ in (0, 3))
             _append_comment(out, comment)
             return bytes(out)
 
@@ -4118,6 +4135,10 @@ def encode_line(
             lcp = 592      # PRINT #ch,...: its own lcp, items without the numeric marker
         if lcp == 420 and re.match(r"^\s*[A-Za-z_][A-Za-z0-9_.]*\s*$", rest) and rest.strip().upper() != "NEXT":
             lcp = 424      # RESUME label
+        if lcp == 1432 and re.search(r"\bTO\b", rest, re.IGNORECASE):
+            lcp = 1436     # CLIP x,y TO x2,y2
+        if lcp == 548 and rest.strip() and not re.match(r"\s*(GOSUB|BUTTON)\b", rest, re.IGNORECASE):
+            lcp = 552      # ON MENU var
         if lcp == 1432 and re.match(r"^\s*OFFSET\b", rest, re.IGNORECASE):
             lcp = 1440     # CLIP OFFSET x,y
         if lcp == 472 and re.match(r"^\s*[A-Za-z_][A-Za-z0-9_.]*[#$%!&|]?\(\)\s*,", rest):
@@ -4662,6 +4683,15 @@ def encode_line(
                 for part in parts:
                     out.append(PFT_TEXT_TO_CODE[","])
                     out += tokenize_expr(part, 0, len(part), pool)
+            elif lcp == 552 and rest.strip().upper() == "OFF":
+                # 'ON MENU OFF': both editors read OFF as a plain float variable here
+                _oi = pool.get_or_add(0, "off")
+                if _oi < 256:
+                    out.append(224)
+                    out.append(_oi)
+                else:
+                    out.append(240)
+                    out += [_oi >> 8, _oi & 0xFF]
             elif lcp == 504:
                 _og = re.match(r"^(.+?)\s+GOSUB\s+(.+)$", rest, re.IGNORECASE)
                 if _og:
