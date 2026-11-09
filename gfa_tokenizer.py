@@ -4345,7 +4345,7 @@ def encode_line(
                 _pitems = _split_print_items(rest)
                 for _pi, chunk in enumerate(_pitems):
                     _pnext = _pitems[_pi + 1] if _pi + 1 < len(_pitems) else ""
-                    if chunk in (",", ";"):
+                    if chunk in (",", ";", "'"):
                         out += tokenize_expr(chunk, 0, len(chunk), pool)
                     elif chunk.strip():
                         _um = re.match(r"^\s*USING\s+(.*)$", chunk, re.IGNORECASE)
@@ -4363,7 +4363,7 @@ def encode_line(
                         # 380.0, not a plain pft200/201 integer). Only
                         # applies inside PRINT/LPRINT USING -- ordinary
                         # PRINT items are untouched.
-                        out += (_neg_plain_literal(chunk, len(out)) if using_m is None and _pnext != ";" else None) or tokenize_expr(chunk, 0, len(chunk), pool, seed_binary_arith_op=using_m is not None or (_pnext == ";" and chunk.strip().isdigit()))
+                        out += (_neg_plain_literal(chunk, len(out)) if using_m is None and _pnext not in (";", "'") else None) or tokenize_expr(chunk, 0, len(chunk), pool, seed_binary_arith_op=using_m is not None or (_pnext in (";", "'") and chunk.strip().isdigit()))
             elif lcp == 840:
                 # DIM -- see _encode_dim_list's own docstring for why
                 # this can't just go through the generic tokenize_expr
@@ -4899,7 +4899,7 @@ def encode_line(
                 # marker (0x37), exactly like PRINT items (ed378 probes, XP50BNK3/landmine).
                 _witems = _split_print_items(rest.strip())
                 for _wi, _wc in enumerate(_witems):
-                    if _wc in (",", ";"):
+                    if _wc in (",", ";", "'"):
                         out += tokenize_expr(_wc, 0, len(_wc), pool)
                     elif _wi == 0 and _wc.lstrip().startswith("#"):
                         _wch = _wc.lstrip()[1:]
@@ -5420,7 +5420,7 @@ def _split_print_items(text: str) -> list[str]:
             depth += 1
         elif c == ")":
             depth -= 1
-        elif depth == 0 and c in ",;":
+        elif depth == 0 and c in ",;'":
             items.append(text[start:i])
             items.append(c)
             start = i + 1
