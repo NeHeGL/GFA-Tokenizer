@@ -4124,6 +4124,10 @@ def encode_line(
             lcp = 1232     # OUT #ch,...
         if lcp == 1480 and _expr_starts_string(rest):
             lcp = 1484     # DRAW "turtle commands"
+        if lcp in (1248, 1116) and _expr_starts_string(rest.lstrip()):
+            lcp += 4       # CHDRIVE / DEFMOUSE with a string argument have their own lcp (ed36 + ed378)
+        if lcp == 1200 and len(_split_top_level_commas(rest.strip())) == 3:
+            lcp = 1204     # FILL x,y,color
         if lcp == 1140:
             _df = _split_top_level_commas(rest.strip())
             if len(_df) >= 2 and _expr_starts_string(_df[1].strip()):
@@ -5320,6 +5324,9 @@ def _expr_starts_string(text: str) -> bool:
 _KEYWORDS_NEEDING_ARGS = {_n.strip() for _n in GFALCT if _n.endswith(" ")} - {"PRINT", "LPRINT", "END", "STOP", "CLS", "CLR", "RETURN"}
 
 
+_PAREN_ARG_KEYWORDS = frozenset({"ERROR"})
+
+
 def _match_leading_keyword(body: str) -> tuple[int, int] | None:
     upper = body.upper()
     for kw in sorted(_SIMPLE_KEYWORDS, key=len, reverse=True):
@@ -5341,6 +5348,8 @@ def _match_leading_keyword(body: str) -> tuple[int, int] | None:
             continue
         if upper == kw or upper.startswith(kw + " "):
             return _SIMPLE_KEYWORDS[kw], len(kw)
+        if upper.startswith(kw + "(") and kw in _PAREN_ARG_KEYWORDS:
+            return _SIMPLE_KEYWORDS[kw], len(kw)   # 'ERROR(7)': keyword followed by a grouped expression
     return None
 
 
