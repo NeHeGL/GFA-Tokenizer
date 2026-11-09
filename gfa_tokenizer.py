@@ -1464,7 +1464,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # vs the 3.78 editor on 'LEN(cmdline$)'. Substring assignment
                 # 'MID$(cmdline$,...)' uses the user string variable instead.
                 _sys = text[pos:kw[1]].upper()
-                if TOKENIZE_TARGET != "378" or _sys not in ("CMDLINE$", "CURDIR$") or _MID_SUBSTR_ASSIGN or _EXEC_ARG_MODE:
+                if _sys not in ("CMDLINE$", "CURDIR$") or (_sys == "CMDLINE$" and TOKENIZE_TARGET != "378") or _MID_SUBSTR_ASSIGN or _EXEC_ARG_MODE:
                     kw = None
             if sft is not None and not text[pos:sft[1]].endswith(("(", "{", ")")) and text[pos:sft[1]].upper() in _NEW378_SFT and sft[1] <= varref[3]:
                 sft = None
