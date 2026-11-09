@@ -4564,7 +4564,15 @@ def encode_line(
                     if i > 0:
                         out.append(PFT_TEXT_TO_CODE[","])
                     m3 = re.match(r"^(\s*\d+\s+)(AS\s+.+)$", part, re.IGNORECASE)
-                    if m3:
+                    m4 = re.match(r"^(\s*\d+\s+)AT\s*\((.*)\)\s*$", part, re.IGNORECASE | re.DOTALL)
+                    if m4:
+                        # 'len AT(offset)': FIELD's own AT( token (0x7a, not the PRINT AT( 0x59)
+                        _fl, _fo = m4.group(1), m4.group(2)
+                        out += tokenize_expr(_fl, 0, len(_fl), pool, **({"seed_binary_arith_op": True} if i == 1 else {"seed_force_float_literal": True}))
+                        out.append(0x7A)
+                        out += tokenize_expr(_fo, 0, len(_fo), pool, base_off=len(out))
+                        out.append(PFT_TEXT_TO_CODE[")"])
+                    elif m3:
                         length_part, as_part = m3.group(1), m3.group(2)
                         if i == 1:
                             out += tokenize_expr(length_part, 0, len(length_part), pool, seed_binary_arith_op=True)
