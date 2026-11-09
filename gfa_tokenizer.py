@@ -1588,6 +1588,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 and paren_depth == 0
                 and text[pos - 1 : pos] == "("
                 and not _skip_arr_pass
+                and not (TOKENIZE_TARGET == "378" and bytes(out[-4:-2]) == b"\xd0\xbd")   # '*arr$()': plain ')'
                 and (
                     (len(out) >= 2 and out[-2] in (0xE4, 0xE5, 0xE6, 0xE7, 0xEC, 0xED))
                     or (len(out) >= 3 and out[-3] in (0xF4, 0xF5, 0xF6, 0xF7, 0xFC, 0xFD))
@@ -3051,7 +3052,7 @@ def encode_line(
         name, _sig, value_expr = m.groups()
         _ptype = 2 if _sig == "%" else 0
         idx = pool.get_or_add(_ptype, name)
-        push16(out, 484 if TOKENIZE_TARGET == "378" else (488 if _sig == "%" else 484))
+        push16(out, 488 if _expr_starts_string(value_expr.lstrip()) else 484)   # string RHS: 488 (ed36+ed378)
         # Byte-form when it fits, same as every other var-ref site (see
         # tokenize_expr's own comment on this) -- confirmed here too:
         # DIR_BAUM.GFA's 'adr_name%' (pool index 9) used the byte form.
@@ -3064,7 +3065,8 @@ def encode_line(
         out.append(69)
         _ASSIGN_RHS_378 = TOKENIZE_TARGET == "378"
         try:
-            out += tokenize_expr(value_expr, 0, len(value_expr), pool)
+            out += tokenize_expr(value_expr, 0, len(value_expr), pool,
+                                 seed_force_float_literal=not _expr_starts_string(value_expr.lstrip()))
         finally:
             _ASSIGN_RHS_378 = False
         _append_comment(out, comment)
@@ -4321,7 +4323,7 @@ def encode_line(
                 # DIM -- see _encode_dim_list's own docstring for why
                 # this can't just go through the generic tokenize_expr
                 # call every other _SIMPLE_KEYWORDS statement uses.
-                out += _encode_dim_list(rest, pool)
+                out += _encode_dim_list(rest, pool, base=len(out))
             elif lcp == 1400:
                 # INSERT arr(i)=value is assignment-shaped: the editor
                 # uses the combined ')=' token (pft 57) here, unlike a
@@ -4666,6 +4668,32 @@ def encode_line(
                         out += tokenize_expr(dest_expr, 0, len(dest_expr), pool)
                         out.append(PFT_TEXT_TO_CODE[","])
                         out += tokenize_expr(coords, 0, len(coords), pool, array_open=True)
+                else:
+                    out += tokenize_expr(rest, 0, len(rest), pool)
+            elif lcp in (1216, 1340) and re.match(r"\s*[A-Za-z_][A-Za-z0-9_.]*\$\(", rest):
+                # LSET/RSET a$(idx)=value: the element target ends in the combined ')=' token
+                _lm = re.match(r"\s*([A-Za-z_][A-Za-z0-9_.]*)\$\(", rest)
+                _depth, _k = 1, _lm.end()
+                while _k < len(rest) and _depth:
+                    if rest[_k] == "(":
+                        _depth += 1
+                    elif rest[_k] == ")":
+                        _depth -= 1
+                    _k += 1
+                _after = rest[_k:].lstrip()
+                if _depth == 0 and _after.startswith("="):
+                    _idxe, _val = rest[_lm.end():_k - 1], _after[1:]
+                    _t = SUFFIX_TO_TYPE["$("]
+                    _ix = pool.get_or_add(_t, _lm.group(1))
+                    if _ix < 256:
+                        out.append(224 + _t)
+                        out.append(_ix)
+                    else:
+                        out.append(240 + _t)
+                        push16(out, _ix)
+                    out += tokenize_expr(_idxe, 0, len(_idxe), pool, array_open=True, base_off=len(out))
+                    out.append(PFT_TEXT_TO_CODE[")="])
+                    out += tokenize_expr(_val, 0, len(_val), pool)
                 else:
                     out += tokenize_expr(rest, 0, len(rest), pool)
             elif lcp in (1216, 1340) and "=" in rest:
@@ -5257,7 +5285,7 @@ def _split_top_level_commas(text: str) -> list[str]:
 _DIM_ITEM_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_.]*)([#$%!&|])?\((.*)\)$", re.DOTALL)
 
 
-def _encode_dim_list(rest: str, pool: IdentPool) -> bytes:
+def _encode_dim_list(rest: str, pool: IdentPool, base: int | None = None) -> bytes:
     """Encodes DIM's own comma-separated array-declaration list.
 
     Can't just hand the whole list to tokenize_expr like every other
@@ -5309,7 +5337,8 @@ def _encode_dim_list(rest: str, pool: IdentPool) -> bytes:
         else:
             out.append(240 + type_)
             push16(out, idx)
-        out += tokenize_expr(dims, 0, len(dims), pool, array_open=True)
+        out += tokenize_expr(dims, 0, len(dims), pool, array_open=True,
+                             base_off=None if base is None else base + len(out))
         out.append(PFT_TEXT_TO_CODE[")"])
     return bytes(out)
 
