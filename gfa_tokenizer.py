@@ -33,6 +33,11 @@ import struct
 import sys
 from pathlib import Path
 
+if __name__ == "__main__":
+    # run as a script, this file is `__main__`; gfa_merge_378 does `from gfa_tokenizer import ...`, which would load a SECOND copy
+    # of the module with its own (empty) per-file state (_USER_PROC_NAMES, declared arrays ...). Make both names one module.
+    sys.modules.setdefault("gfa_tokenizer", sys.modules["__main__"])
+
 try:
     import PySimpleGUI as sg
     HAS_GUI = True
@@ -1444,6 +1449,9 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             kw = None
         if sft is not None and text[pos:sft[1]].upper() in _NEW378_SFT and text[pos:sft[1]].rstrip("({").lower() in _DECLARED_DIM_NAMES:
             sft = None
+        if varref is not None and sft is not None and text[pos] == "_" and text[pos:sft[1]].upper() in _NEW378_SFT and sft[1] >= varref[3]:
+            varref = None          # a name starting with `_` (_GEMDOS, _MCH, _CPU ...) is the system constant, never a variable
+            var_len = -1
         if varref is not None:
             _378_bare = (
                 kw is not None
@@ -4574,9 +4582,14 @@ def encode_line(
                         if i > 0:
                             out.append(PFT_TEXT_TO_CODE[","])
                         t = t.strip()
-                        pool.get_or_add(11, t)
-                        out.append(224 + 11)
-                        out.append(0)   # 3.78 ON expr GOSUB a,b — each target uses byte index 0
+                        _ti = pool.get_or_add(11, t)
+                        # every target is its own label/procedure-pool reference (INSTALLR.GFA: indexes 0x21..0x25 in turn)
+                        if _ti < 256:
+                            out.append(224 + 11)
+                            out.append(_ti)
+                        else:
+                            out.append(240 + 11)
+                            out += [_ti >> 8, _ti & 0xFF]
                 else:
                     _STMT_ARGS_MODE = True
                     try:
