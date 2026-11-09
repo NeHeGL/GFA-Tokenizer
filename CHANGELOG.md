@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Listing lint:** `gfa_lst_lint.py`; CLI `--strict` / `--lint-only` (unknown calls, block balance, decompiler stubs, bare expressions). `python -m tools.triage_corpus ROOT` classifies corpus folders.
+- **Product profiles:** CLI `--target 36|378|auto` and GUI profile picker; `tokenize_source` uses the merge encode path with `target=` (default **3.6TT E**). Auto picks **3.78** when GBE-only statement names appear in the listing.
+- **378 editor oracle:** `python -m tools.oracle_corpus --ed378 800 200` and `400 81` both **0 line diffs** vs `tools/ed378.py` (merge path). Includes `VOID`/`~` trap `-1` after `L:-1,`, `@str_repl$(…,replace$(…))` (`0xE5 0x00` nested 3.78 PFT), `ON MENU` IBOX/OBOX expr tails, LONG `|=` RHS float coercion narrowed to `(…` RHS, and BBS `30.649999999999977` packed literal (`221`/`F5` mantissa hook).
+- 378 `NULL` expression token (`0xB7 0x21`); `VRC_COPY` shares `RC_COPY` TO-suffix handling (lcp 1880); `EXEC(...)` encodes `cmdline$` as `0x88 0x21` (argv oracle — pool index parity for other EXEC args still open).
+- Remove erroneous post-pass that bumped `NEXT` lcp from its matching `FOR` (ed36/ed378 keep base `NEXT`; variant is only on `FOR`). Oracle `--ed378` on 81 files: **21** line diffs down from **40**.
+- `CHDRIVE` lcp **1248**, `TRON var` **580**, `VOID`/`~` trap stmt args: plain `XBIOS`/`GEMDOS`/`L:` literals (accept PRG seeded still IDENTICAL; shipped `.GFA` within a few bytes on CHDRIVE fix).
+- **3.78 merge path:** `gfa_merge_378.py` (`merge_encode_line`, `merge_tokenize_text`, incremental DIM/DEFFN/PROCEDURE state); `fixup_encoded_line` shared with `tokenize_source` (FOR/NEXT, string `SELECT`); `tools/oracle_corpus` tokenizes through merge context for both `--ed36` and `--ed378`. See `docs/MERGE_EXPORT_378.md`.
+- Pure-Python RE path: `docs/PURE_PYTHON_ROADMAP.md`, `docs/SCRIPT_VM_378.md`, `gfa_script_vm.py`, `gfa_editor_context.py`, static `tools/build_378_keyword_index.py` (keyword → lcp/handler from `gbe.prg`).
+- `TOKENIZE_TARGET` (`36` default, `378` for oracle): 3.78-only rules (DEFFN formal index 0, `EXEC` arg index 0, whole-array `()` in calls) without breaking 3.6 accept.
+- Fixed `tokenize_expr` `UnboundLocalError` on `_EXEC_ARG_MODE` (argv `LEN(cmdline$)` lines).
+- `TEXT` lcp 596 vs 600 by last argument shape; `CLR` bare (240 + pad) vs `CLR var` (1256); `MID$(cmdline$,…)=` uses user `cmdline$`; oracle TEXT/CLR/MID$ fixes.
+- `FORM INPUT` (lcp 612): object index as packed-float (`dd`), then `,var$` or `AS var$` -- matches the 3.78 editor (INITIAL.GFA/MENU.GFA).
+- Oracle-driven: `FOR i&=…` start literal filler; `LEN(cmdline$)` uses 3.78 `CMDLINE$`; `KBSHIFT(-1)` plain integer; `RETURN EXEC(…)` unchanged on accept.
+- `OPTION BASE`, string `SELECT`, `INLINE var,&Hlen`, `OUT (chan),…`, `FORM INPUT`; `ed378` output-buffer reset; corpus skips bogus `> PROCEDURE` lcp 120 emulator garbage.
 - Token-aware line compare in `tools/oracle_cmp.py` (no longer mis-reads `0xff` inside packed floats). `==>` remark lines (lcp 464) and `ON MENU n` (lcp 552, bare `ON MENU` stays 548) match the 3.78 editor.
 - `SELECT` on a string expression uses the string-select lcp, and `CASE "text"` inside it uses the editor's `c7` string form.
 - **Milestone:** MV2N, MV2P, MV2Q, MV2R and MV2S tokenize and compile (3.6TT, `$S& $S< $F<`) to a `.PRG` byte-identical to the one built from the editor-saved `.GFA`.

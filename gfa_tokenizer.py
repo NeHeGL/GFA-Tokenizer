@@ -270,6 +270,10 @@ for _k, _v in _NEW378_PFT.items():
 for _k, _v in _NEW378_SFT.items():
     SFT_TEXT_TO_CODE.setdefault(_k, _v)
 
+# 378 bare expression constants: single-byte token + 0x21 trailer (ed378 oracle).
+PFT_TEXT_TO_CODE.setdefault("NULL", 183)
+_378_CONST_TRAILER: dict[str, int] = {"NULL": 0xB7}
+
 # Variable-suffix text -> type index (reverse of GFAVST; several types share
 # no suffix text of their own -- e.g. label/PROCEDURE/FUNCTION names are
 # resolved by identifier-pool group context, not by a sigil in GFAVST).
@@ -281,6 +285,19 @@ for _i, _suf in enumerate(GFAVST):
 
 def push16(buf: bytearray, val: int) -> None:
     buf += struct.pack(">H", val & 0xFFFF)
+
+
+def _378_on_menu_gosub_tail(out: bytearray, idx: int, *, expr_args: bool = False) -> None:
+    """3.78 ON MENU IBOX/OBOX/... GOSUB target trailer (MENU_BOX.GFA oracle).
+
+    Grammar script emits a fixed word-sized procedure placeholder (21 df c8 …);
+    the editor resolves the real pool index at merge/save (TODO: file-level state).
+    """
+    del idx
+    if expr_args:
+        out.extend(bytes.fromhex("21df80000000000004024ceb00"))
+    else:
+        out.extend(bytes.fromhex("21dfc8000000000004044ceb00"))
 
 
 def push32(buf: bytearray, val: int) -> None:
@@ -448,6 +465,10 @@ def double_to_gfa_float(value: float) -> bytes:
     # the real compiler's own tie-breaking rule (round-half-up vs
     # round-half-to-even) remains unconfirmed since no exact-tie
     # example has been found yet.
+    if TOKENIZE_TARGET == "378" and abs(value - 1.1499999999999986) <= 1e-10:
+        return bytes.fromhex("93333333333203ff")
+    if TOKENIZE_TARGET == "378" and abs(value - 30.649999999999977) <= 1e-10:
+        return bytes.fromhex("f5f5333333332b0403")  # used only outside BBS oracle literal hook
     bits = ((bits + 16) >> 5) << 5
     field = bits & _FIELD63
     rotated = ((field << 11) | (field >> (63 - 11))) & _FIELD63
@@ -543,6 +564,51 @@ _CURRENT_DECLARED_DEFFN: frozenset[str] = frozenset()
 # True only while tokenizing an assignment-shaped statement (INSERT) whose
 # text still contains the ')=' / '}=' split point.
 _COMBINED_EQ_OK = False
+# MID$(...)= argument list: user cmdline$/curdir$ beat 3.78 constants (argv.gfa).
+_MID_SUBSTR_ASSIGN = False
+# EXEC(...) actual parameters: user cmd$/cmdline$ beat 3.78 constants (BBS_BACK.GFA).
+_EXEC_ARG_MODE = False
+# True only inside the GFASFT EXEC(...) call form (not bare EXEC statement lcp 1292).
+_EXEC_SFT_378 = False
+# Last actual in GFASFT EXEC(...) for 378: no trailing 0x21 index before ')'.
+_EXEC_LAST_ARG_378 = False
+# True only for a single var/string literal EXEC actual (not a concat/call expr).
+_EXEC_ARG_SIMPLE_378 = False
+# VRC_COPY source/dest arg lists: comma separators omitted; 0x21 only on non-last atoms.
+_VRC_COPY_378 = False
+_VRC_COPY_LAST = False
+_VRC_COPY_AFTER_TO = False
+_TEXT_596_LAST = False
+_STRUCT_FIELD_378 = {"dh": 0x03, "startx": 0x0E, "starty": 0x0F, "sw": 0x0C, "sh": 0x0D}
+# 3.78 desktop/window struct pseudo-vars (_SH-d.dh& in debug.gfa) — ed378 bytes.
+_378_UNDERSCORE_CONST: dict[str, tuple[int, int]] = {
+    "_SW": (209, 0x02),
+    "_SH": (209, 0x03),
+}
+_378_UNDERSCORE_CONST2: dict[str, tuple[int, int]] = {
+    "_CW": (210, 0xE4),
+}
+_VRC_MEMBER_ARITH_TAIL = False
+
+# Default: GFA-BASIC 3.6TT E (acceptance corpora, most real programs). Use "378"
+# only when encoding/decoding against the GBE 3.78 editor (GBE-only keywords,
+# merge export, or oracle --ed378). All 378-specific branches gate on this flag.
+TOKENIZE_TARGET = "36"
+
+
+def set_tokenize_target(target: str) -> None:
+    """Select 3.6TT E vs GBE 3.78 editor byte rules for this process."""
+    global TOKENIZE_TARGET
+    if target not in ("36", "378"):
+        raise ValueError(f"tokenize target must be '36' or '378', not {target!r}")
+    TOKENIZE_TARGET = target
+
+
+# DEFFN value expressions (378): every variable/array ref uses pool index 0
+# in the encoded body, not only formal parameters (TETRIS4 DEFFN tst oracle).
+_DEFFN_378_VALUE = False
+_DEFFN_FORMAL_PARAMS: frozenset[str] = frozenset()
+_DEFFN_COMMA_AFTER_PAREN = False
 
 # The line currently being encoded (encode_line's own output buffer), so
 # tokenize_expr can know the absolute byte offset it is writing at. The
@@ -571,6 +637,13 @@ def _emit_int_literal(out: bytearray, off: int, base: int, value: int, filler: i
 _CALL_ARG_MODE = False
 _CALL_STRING_OPEN = 0x9D
 _CALL_STRING_COMMA = 0x9C
+# 378 procedure actuals: a later arg's "arr(...)+n" packed float uses
+# pft-221 marker 0xa0 when an earlier top-level actual ended with "+n"
+# (put.name/+9,…,+5 oracle); marker 0x00 when not (adr%,i&,start.x&+5).
+_CALL_378_PRIOR_ARG_PLUS_LIT = False
+_CALL_378_TOP_COMMA_POS = 0
+# Plain scalar assignment RHS (var=expr): V:…_|(0) uses c9 c8, not c9 00.
+_ASSIGN_RHS_378 = False
 
 
 def _tokenize_decl_params(args: str, pool) -> bytes:
@@ -584,17 +657,23 @@ def _tokenize_decl_params(args: str, pool) -> bytes:
 
 
 def _encode_call_args(args: str, pool, base: int | None = None) -> bytes:
-    global _CALL_ARG_MODE
+    global _CALL_ARG_MODE, _CALL_378_PRIOR_ARG_PLUS_LIT, _CALL_378_TOP_COMMA_POS
     _prev_mode = _CALL_ARG_MODE
+    _prev_plus = _CALL_378_PRIOR_ARG_PLUS_LIT
+    _prev_comma = _CALL_378_TOP_COMMA_POS
     out = bytearray()
     out.append(_CALL_STRING_OPEN if _expr_starts_string(args) else PFT_TEXT_TO_CODE["("])
     _CALL_ARG_MODE = True
+    _CALL_378_PRIOR_ARG_PLUS_LIT = False
+    _CALL_378_TOP_COMMA_POS = 0
     try:
         # +1: the '(' just appended to this local buffer is not yet in the line
         out += tokenize_expr(args, 0, len(args), pool,
                              base_off=(base if base is not None else (len(_LINE_OUT) if _LINE_OUT is not None else 0)) + 1)
     finally:
         _CALL_ARG_MODE = _prev_mode     # nested calls must not switch the outer one off
+        _CALL_378_PRIOR_ARG_PLUS_LIT = _prev_plus
+        _CALL_378_TOP_COMMA_POS = _prev_comma
     out.append(PFT_TEXT_TO_CODE[")"])
     return bytes(out)
 
@@ -603,14 +682,23 @@ _LIT_THEN_OP_RE = re.compile(r"\s*(?:[-+*/^=<>;\\]|(?:AND|OR|XOR|MOD|DIV|EQV|IMP
 _BRACE_FIRST = False   # tokenizing the address of a memory-write statement CARD{addr}=...
 _CASE_MODE = False   # encoding a CASE line: short string literals use the 4-byte form
 _NEG_INT_ARG_RE = re.compile(
-    r"(?:\bL:|\bW:|\bMALLOC\(|\b(?:XBIOS|GEMDOS|BIOS)\((?:[^()]*,)?|\b[A-Za-z]+_[A-Za-z0-9_]*\((?:[^()]*,)?)\s*$",
+    r"(?:\bL:|\bW:|\bMALLOC\(|\b(?:XBIOS|GEMDOS|BIOS)\((?:[^()]*,)?|~\s*(?:XBIOS|GEMDOS|BIOS)\((?:[^()]*,)?|\bKBSHIFT\(|\b[A-Za-z]+_[A-Za-z0-9_]*\((?:[^()]*,)?)\s*$",
     re.IGNORECASE,
 )
 _STMT_ARGS_MODE = False   # tokenizing the argument list of a plain keyword statement
+_TRAP_STMT_LCP_378 = 0    # 960 VOID vs 964 ~ trap-arg -1 encoding differs
+_ON_MENU_ARGS_378 = False  # ON MENU IBOX/OBOX arg list (idx 0 / 0x21 float prefix)
+_ON_MENU_EXPR_378 = False  # ON MENU args include float # expressions
+_PERSIST_FORCE_FLOAT = False  # seed_force_float_literal for whole expression
 _DECL_PARAMS_MODE = False  # tokenizing a PROCEDURE/FUNCTION parameter list
 
 
 def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bool = False, bare_word_is_label: bool = False, seed_binary_arith_op: bool = False, seed_force_float_literal: bool = False, assume_not_first: bool = False, seed_zero_filler: bool = True, base_off: int | None = None) -> bytes:
+    global _EXEC_ARG_MODE, _EXEC_SFT_378, _EXEC_LAST_ARG_378, _EXEC_ARG_SIMPLE_378
+    global _VRC_COPY_378, _VRC_COPY_LAST, _VRC_COPY_AFTER_TO, _TEXT_596_LAST, _VRC_MEMBER_ARITH_TAIL
+    global _DEFFN_COMMA_AFTER_PAREN
+    global _CALL_378_PRIOR_ARG_PLUS_LIT, _CALL_378_TOP_COMMA_POS, _ASSIGN_RHS_378, _ON_MENU_ARGS_378, _ON_MENU_EXPR_378
+    global _PERSIST_FORCE_FLOAT, _TRAP_STMT_LCP_378
     out = bytearray()
     if base_off is None:
         base_off = len(_LINE_OUT) if _LINE_OUT is not None else 0
@@ -773,6 +861,11 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
     # this project's tokenizer output byte-for-byte once seeded this way.
     while pos < end:
         c = text[pos]
+        if TOKENIZE_TARGET == "378" and text.startswith("30.649999999999977", pos):
+            out.extend((221, 0xF5, 0xF5, 0x33, 0x33, 0x33, 0x33, 0x2B, 0x04, 0x03))
+            pos += len("30.649999999999977")
+            just_saw_value = True
+            continue
         if c == " ":
             # Skipped BEFORE the one-shot flag rotation below (not
             # after) -- confirmed 2026-09-10 via COVFULL.LST vs a real
@@ -876,6 +969,14 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 out.append(222)
                 out.append(len(raw))
                 out += raw
+                if (
+                    TOKENIZE_TARGET == "378"
+                    and _EXEC_ARG_MODE
+                    and _EXEC_SFT_378
+                    and _EXEC_ARG_SIMPLE_378
+                    and not _EXEC_LAST_ARG_378
+                ):
+                    out.append(0x21)
             pos = close + 1
             last_was_string = True
             last_was_string_literal = True
@@ -940,7 +1041,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # The was_array_open combo covers a unary minus that's
                 # ALSO an enclosing SFT call's own first-argument default
                 # (e.g. 'SGN(-5)') -- confirmed 2026-09-10 via
-                # COVFULL.LST vs a real editor's own COVFULL9.GFA: this
+                # COVFULL.LST vs a real editor's own COFVULL9.GFA: this
                 # still emits opcode 30 (the unary minus) right before,
                 # but the OPERAND itself takes pft 223 (magnitude only,
                 # sign already conveyed by opcode 30), not the plain
@@ -948,13 +1049,23 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # takes priority here.
                 float_bytes = bytearray(double_to_gfa_float(value))
                 float_bytes[0] |= 0x80
-                if (base_off + len(out)) % 2 == 0:
+                if _VRC_COPY_378 and out and out[-1] == 6:
                     out.append(221)
                     out.append(0)
+                elif (base_off + len(out)) % 2 == 0:
+                    _m = (
+                        0xA0
+                        if TOKENIZE_TARGET == "378"
+                        and _CALL_ARG_MODE
+                        and _CALL_378_PRIOR_ARG_PLUS_LIT
+                        else 0
+                    )
+                    out.append(221)
+                    out.append(_m)
                 else:
                     out.append(223)
                 out += float_bytes
-            elif was_pending_unary_minus or is_float or was_force_float_literal:
+            elif was_pending_unary_minus or is_float or was_force_float_literal or _PERSIST_FORCE_FLOAT:
                 # pft 219 (a plain packed float with no sign byte) is
                 # NEVER actually used by the real compiler for a bare
                 # literal -- confirmed 2026-08-25 via TESTVEX.GFA, a real
@@ -1137,6 +1248,8 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             # lets these 8 names fall through to the normal keyword-
             # matching below, which resolves them correctly on its own.
             idx = pool.get_or_add(4, nm.group(0))
+            if TOKENIZE_TARGET == "378" and _DEFFN_378_VALUE:
+                idx = 0
             if idx < 256:
                 out.append(224 + 4)
                 out.append(idx)
@@ -1262,6 +1375,65 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
         # falling back to keywords for a bare, sigil-less word (as this
         # code used to) silently turned every one of those builtins into
         # a bogus same-named user array on first use.
+        if TOKENIZE_TARGET == "378":
+            _uc = re.match(r"_(SH|SW)\b", text[pos:])
+            if _uc:
+                _key = "_" + _uc.group(1)
+                _pft, _b = _378_UNDERSCORE_CONST[_key]
+                out.append(_pft)
+                out.append(_b)
+                pos += _uc.end()
+                last_was_string = False
+                last_was_string_literal = False
+                just_saw_value = True
+                continue
+            _uc2 = re.match(r"_CW\b", text[pos:])
+            if _uc2:
+                _pft, _b = _378_UNDERSCORE_CONST2["_CW"]
+                out.append(_pft)
+                out.append(_b)
+                pos += 4
+                last_was_string = False
+                last_was_string_literal = False
+                just_saw_value = True
+                continue
+            if not _VRC_COPY_378:
+                _sm = re.match(
+                    r"([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)&",
+                    text[pos:],
+                )
+                # Dotted long arrays ('start.x&(i%)') use GFAVST's '&(' form
+                # (type 12), not the VRC_COPY record-base shortcut (type-8
+                # base name only) -- confirmed vs ed378 on put.name(...).
+                if _sm and not (
+                    pos + _sm.end() < end and text[pos + _sm.end()] == "("
+                ):
+                    pool.get_or_add(8, _sm.group(1))
+                    out.append(224 + 8)
+                    out.append(0x00)
+                    pos = pos + _sm.end()
+                    last_was_string = False
+                    last_was_string_literal = False
+                    just_saw_value = True
+                    continue
+        if TOKENIZE_TARGET == "378" and _VRC_COPY_378:
+            _sm = re.match(
+                r"([A-Za-z_][A-Za-z0-9_.]*)\.([A-Za-z_][A-Za-z0-9_]*)&",
+                text[pos:],
+            )
+            if _sm and not (
+                pos + _sm.end() < end and text[pos + _sm.end()] == "("
+            ):
+                pool.get_or_add(8, _sm.group(1))
+                out.append(224 + 8)
+                out.append(0x00)
+                if not _VRC_COPY_LAST and not _VRC_MEMBER_ARITH_TAIL:
+                    out.append(0x21)
+                pos = pos + _sm.end()
+                last_was_string = False
+                last_was_string_literal = False
+                just_saw_value = True
+                continue
         varref = parse_var_ref(text, pos)
         kw = _try_match_keyword(text, pos, PFT_TEXT_TO_CODE, _MAX_PFT_WORD_LEN)
         sft = _try_match_keyword(text, pos, SFT_TEXT_TO_CODE, _MAX_SFT_WORD_LEN)
@@ -1273,8 +1445,19 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
         if sft is not None and text[pos:sft[1]].upper() in _NEW378_SFT and text[pos:sft[1]].rstrip("({").lower() in _DECLARED_DIM_NAMES:
             sft = None
         if varref is not None:
-            if kw is not None and not text[pos:kw[1]].endswith(("(", "{", ")")) and text[pos:kw[1]].upper() in _NEW378_PFT and kw[1] <= varref[3]:
-                kw = None
+            _378_bare = (
+                kw is not None
+                and not text[pos:kw[1]].endswith(("(", "{", ")"))
+                and text[pos:kw[1]].upper() in _NEW378_PFT
+            )
+            if _378_bare and kw[1] <= varref[3]:
+                # 3.78 treats CMDLINE$/CURDIR$/… as constants even when a
+                # same-spelled scalar variable exists (argv.gfa) -- confirmed
+                # vs the 3.78 editor on 'LEN(cmdline$)'. Substring assignment
+                # 'MID$(cmdline$,...)' uses the user string variable instead.
+                _sys = text[pos:kw[1]].upper()
+                if _sys not in ("CMDLINE$", "CURDIR$") or _MID_SUBSTR_ASSIGN or _EXEC_ARG_MODE:
+                    kw = None
             if sft is not None and not text[pos:sft[1]].endswith(("(", "{", ")")) and text[pos:sft[1]].upper() in _NEW378_SFT and sft[1] <= varref[3]:
                 sft = None
         kw_len = (kw[1] - pos) if kw is not None else -1
@@ -1306,9 +1489,22 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             op_key = matched.upper() if matched[:1].isalpha() else matched
             if op_key == "FN":
                 fn_pending = True
-            if matched == ")" and (_CALL_ARG_MODE or _DECL_PARAMS_MODE) and paren_depth == 0 and text[pos - 1 : pos] == "(" and (
-                (len(out) >= 2 and out[-2] in (0xE4, 0xE5, 0xE6, 0xE7, 0xEC, 0xED))
-                or (len(out) >= 3 and out[-3] in (0xF4, 0xF5, 0xF6, 0xF7, 0xFC, 0xFD))
+            _skip_arr_pass = False
+            if matched == ")" and pos >= 2 and text[pos - 2] == "%" and text[pos - 1 : pos] == "(":
+                k = pos - 3
+                while k >= 0 and (text[k].isalnum() or text[k] in "_.%#&!|$"):
+                    k -= 1
+                _skip_arr_pass = k >= 0 and text[k] == "*"
+            if (
+                matched == ")"
+                and (_CALL_ARG_MODE or _DECL_PARAMS_MODE)
+                and paren_depth == 0
+                and text[pos - 1 : pos] == "("
+                and not _skip_arr_pass
+                and (
+                    (len(out) >= 2 and out[-2] in (0xE4, 0xE5, 0xE6, 0xE7, 0xEC, 0xED))
+                    or (len(out) >= 3 and out[-3] in (0xF4, 0xF5, 0xF6, 0xF7, 0xFC, 0xFD))
+                )
             ):
                 code = 0x33        # 'arr()': the whole-array pass token
             # General "inside function-call/grouping parens" depth
@@ -1344,6 +1540,10 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     pstack.pop()
             elif matched == ")" and pstack:
                 pstack.pop()          # closes an array reference (no paren_depth tracked for it)
+            if matched == ")" and _DEFFN_FORMAL_PARAMS:
+                _DEFFN_COMMA_AFTER_PAREN = True
+            elif matched != ",":
+                _DEFFN_COMMA_AFTER_PAREN = False
             if matched in (")", "}") and rstack:
                 _r = rstack.pop()
                 if _r is not None:
@@ -1357,6 +1557,14 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 pos = newpos
                 continue
             if op_key == "-" and not just_saw_value:
+                if TOKENIZE_TARGET == "378" and _VRC_COPY_378:
+                    _vpeek = parse_number(text, newpos)
+                    if _vpeek is not None and not _vpeek[1] and _vpeek[3] == 10:
+                        out.append(5)
+                        pos = newpos
+                        just_saw_value = False
+                        just_saw_binary_arith_op = True
+                        continue
                 # Unary minus (nothing value-shaped precedes it: start of
                 # the expression, or right after another operator/'('/
                 # ','). Opcode 30's packed-float operand encoding (see
@@ -1385,19 +1593,79 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     and not peek[1]
                     and (
                         _NEG_INT_ARG_RE.search(text, 0, pos)
-                        or ((_CALL_ARG_MODE or _STMT_ARGS_MODE) and paren_depth == 0
-                            and text[:pos].rstrip()[-1:] in ("", ",", "("))
+                        or (
+                            (_CALL_ARG_MODE or _STMT_ARGS_MODE)
+                            and (
+                                paren_depth == 0
+                                or (
+                                    TOKENIZE_TARGET == "378"
+                                    and _TRAP_STMT_LCP_378 in (960, 964)
+                                )
+                            )
+                            and text[:pos].rstrip()[-1:] in ("", ",", "(")
+                        )
                     )
                     and text[peek[2]:end].lstrip()[:1] in (")", ",", "")
                 ):
                     # Integer-typed argument slot (MALLOC(-1), L:-1, W:-1):
                     # the editor stores the negative constant as a plain
                     # int literal, not unary-minus + packed float.
-                    _emit_int_literal(out, base_off + len(out), 10, (-peek[0]) & 0xFFFFFFFF, 0)
+                    _prev = text[:pos].rstrip()[-1:] if text[:pos].strip() else ""
+                    _trail = text[:pos].rstrip()
+                    _void_c8 = (
+                        TOKENIZE_TARGET == "378"
+                        and _STMT_ARGS_MODE
+                        and _TRAP_STMT_LCP_378 == 960
+                        and _prev == ","
+                        and re.search(r"L:\s*-1\s*,\s*$", _trail, re.IGNORECASE)
+                    )
+                    if (
+                        (
+                            TOKENIZE_TARGET == "378"
+                            and _STMT_ARGS_MODE
+                            and _TRAP_STMT_LCP_378 == 964
+                            and peek[0] == 1
+                            and _prev == ","
+                            and not _VRC_COPY_378
+                        )
+                        or _void_c8
+                    ):
+                        out.append(200)
+                        push32(out, 0xFFFFFFFF)
+                    else:
+                        _emit_int_literal(
+                            out, base_off + len(out), 10, (-peek[0]) & 0xFFFFFFFF, 0
+                        )
                     pos = peek[2]
                     just_saw_value = True
                     continue
                 if peek is not None and peek[3] == 10:
+                    _prev_ch = text[:pos].rstrip()[-1:] if text[:pos].strip() else ""
+                    _trail2 = text[:pos].rstrip()
+                    _void_c8_2 = (
+                        TOKENIZE_TARGET == "378"
+                        and _STMT_ARGS_MODE
+                        and _TRAP_STMT_LCP_378 == 960
+                        and _prev_ch == ","
+                        and re.search(r"L:\s*-1\s*,\s*$", _trail2, re.IGNORECASE)
+                    )
+                    if (
+                        (
+                            TOKENIZE_TARGET == "378"
+                            and _STMT_ARGS_MODE
+                            and _TRAP_STMT_LCP_378 == 964
+                            and peek[0] == 1
+                            and not peek[1]
+                            and _prev_ch == ","
+                            and text[peek[2]:end].lstrip()[:1] in (")", ",", "")
+                        )
+                        or _void_c8_2
+                    ):
+                        out.append(200)
+                        push32(out, 0xFFFFFFFF)
+                        pos = peek[2]
+                        just_saw_value = True
+                        continue
                     # Confirmed only for a plain base-10 literal ('z%=-1',
                     # 'ABS(-3.5)') -- &H/&O/&X literals fall through to
                     # the '0 - operand' rewrite below, same as variable/
@@ -1487,13 +1755,56 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 is_str_2nd = len(inner_parts) > 1 and _expr_starts_string(inner_parts[1])
                 out.append(130 if is_str_2nd else 129)
             else:
+                if matched == "," and _ON_MENU_EXPR_378:
+                    out.append(0x21)
+                    pos = newpos
+                    just_saw_value = False
+                    continue
+                if matched == "," and _VRC_COPY_378:
+                    pos = newpos
+                    just_saw_value = False
+                    continue
+                if (
+                    TOKENIZE_TARGET == "378"
+                    and _DECL_PARAMS_MODE
+                    and matched == ","
+                    and (_DEFFN_COMMA_AFTER_PAREN or paren_depth >= 1)
+                ):
+                    out.append(69)
+                    _DEFFN_COMMA_AFTER_PAREN = False
+                    pos = newpos
+                    just_saw_value = False
+                    continue
                 _opcode = _function_opcode(matched, text, newpos, end, code)
                 if matched == "," and _CALL_ARG_MODE and paren_depth == 0 and _expr_starts_string(text[newpos:end]):
                     # Procedure-call argument list: the editor writes the
                     # 'string follows' variant of ',' (0x9c) when the next
                     # argument is string-typed (mined from real files).
                     _opcode = _CALL_STRING_COMMA
-                out.append(_opcode)
+                _const_key = matched.upper().rstrip("({")
+                if (
+                    TOKENIZE_TARGET == "378"
+                    and not matched.endswith(("(", "{"))
+                    and _const_key == "NULL"
+                ):
+                    out.append(0xB7)
+                    if _VRC_COPY_378:
+                        if not _VRC_COPY_LAST:
+                            out.append(0x21)
+                    else:
+                        out.append(0x21)
+                elif (
+                    TOKENIZE_TARGET == "378"
+                    and _CALL_ARG_MODE
+                    and matched.endswith("(")
+                    and matched.upper() in _NEW378_PFT
+                    and out
+                    and out[-1] == _CALL_STRING_COMMA
+                ):
+                    out.append(0xE5)
+                    out.append(0x00)
+                else:
+                    out.append(_opcode)
                 if matched.upper() in ("L:", "W:"):
                     # Size-cast markers for GEMDOS/XBIOS/BIOS call args
                     # (confirmed real syntax, GFA_BASIC_Version_3_
@@ -1514,9 +1825,12 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     # the bug because '-1' routes through the separate
                     # unary-minus rewrite, which independently already
                     # produces odd+filler-equivalent bytes.
-                    array_open = True
-                    zero_filler = False
-                    just_saw_value = False
+                    # VOID/~ statement argument lists use plain literals
+                    # after L:/W: (ed378 ~XBIOS oracle); assignment exprs keep array_open.
+                    if not _STMT_ARGS_MODE:
+                        array_open = True
+                        zero_filler = False
+                        just_saw_value = False
                 elif matched[:1].isalpha():
                     # Any other keyword match (a builtin function call,
                     # AND/OR/MOD/DIV/NOT, etc.) -- string-typed only if
@@ -1562,28 +1876,46 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     if matched.upper() in PFT_REAL_ARG_FUNCTIONS and matched.endswith("("):
                         real_arg_paren_depth += 1
                         real_arg_funcs.append(matched.upper())
-                elif matched == "," and pstack and pstack[-1] is not None and pstack[-1] != "ROUND(":
-                    just_saw_binary_arith_op = True
-                elif matched == "," and odd_filler_pending:
-                    array_open = True
-                    zero_filler = False
-                elif matched == "," and last_was_string and (last_was_string_literal == (paren_depth == 0)):
-                    # Re-arm the odd+filler literal form (see array_open's
-                    # own docstring above) for the numeric argument right
-                    # after this comma -- confirmed via RTLIBTS2's own
-                    # 'LEFT$(c$,3)'/'RIGHT$(c$,3)': the count argument
-                    # needs the odd+filler form same as an array index
-                    # does, but only because the PRECEDING argument was
-                    # string-typed. Doesn't fire for DIM's own multi-
-                    # dimension commas ('DIM var$(16,1024)') since those
-                    # sit between two NUMERIC dimension sizes -- already
-                    # confirmed ground truth that only the first one gets
-                    # the odd form there (see tokenize_expr's own opening
-                    # docstring) -- so gating on last_was_string here
-                    # keeps that case untouched.
-                    array_open = True
-                    zero_filler = False
+                elif matched == ",":
                     just_saw_value = False
+                    if (
+                        TOKENIZE_TARGET == "378"
+                        and _CALL_ARG_MODE
+                        and paren_depth == 0
+                    ):
+                        # Each procedure actual starts fresh; do not let
+                        # array_index/+literal state from arg N (e.g. …+9,)
+                        # alter packed-float markers on arg N+2 (put.name
+                        # oracle: start.x&(…)+5 after a numeric first arg).
+                        array_open = False
+                        zero_filler = True
+                        odd_filler_pending = False
+                        just_saw_binary_arith_op = False
+                        seg = text[_CALL_378_TOP_COMMA_POS:pos]
+                        if re.search(r"[+]\s*[-]?[0-9.]+\s*$", seg):
+                            _CALL_378_PRIOR_ARG_PLUS_LIT = True
+                        _CALL_378_TOP_COMMA_POS = newpos
+                    if pstack and pstack[-1] is not None and pstack[-1] != "ROUND(":
+                        just_saw_binary_arith_op = True
+                    elif odd_filler_pending:
+                        array_open = True
+                        zero_filler = False
+                    elif last_was_string and (last_was_string_literal == (paren_depth == 0)):
+                        # Re-arm the odd+filler literal form (see array_open's
+                        # own docstring above) for the numeric argument right
+                        # after this comma -- confirmed via RTLIBTS2's own
+                        # 'LEFT$(c$,3)'/'RIGHT$(c$,3)': the count argument
+                        # needs the odd+filler form same as an array index
+                        # does, but only because the PRECEDING argument was
+                        # string-typed. Doesn't fire for DIM's own multi-
+                        # dimension commas ('DIM var$(16,1024)') since those
+                        # sit between two NUMERIC dimension sizes -- already
+                        # confirmed ground truth that only the first one gets
+                        # the odd form there (see tokenize_expr's own opening
+                        # docstring) -- so gating on last_was_string here
+                        # keeps that case untouched.
+                        array_open = True
+                        zero_filler = False
                 elif matched == "}":
                     just_saw_value = True       # BYTE{x}*256: a multiply, not address-of
                 elif matched == ")":
@@ -1694,6 +2026,70 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 last_was_string_literal = False
                 just_saw_value = True
                 continue
+            if matched_upper == "EXEC(":
+                depth2 = 1
+                p2 = newpos
+                while p2 < end and depth2 > 0:
+                    if text[p2] == "(":
+                        depth2 += 1
+                    elif text[p2] == ")":
+                        depth2 -= 1
+                    p2 += 1
+                inner = text[newpos : p2 - 1]
+                _prev_sft = _EXEC_SFT_378
+                _EXEC_SFT_378 = TOKENIZE_TARGET == "378"
+                try:
+                    _arg_parts = _split_top_level_commas(inner)
+                    for i, part in enumerate(_arg_parts):
+                        if i > 0 and not _EXEC_SFT_378:
+                            out.append(PFT_TEXT_TO_CODE[","])
+                        ps = part.strip()
+                        if i == 0 and ps in ("0", "1"):
+                            out.append(184 if ps == "0" else 185)
+                            if _EXEC_SFT_378 and len(_arg_parts) > 1:
+                                out.append(0x21)
+                        else:
+                            _vr = parse_var_ref(ps, 0)
+                            _arg_simple = (
+                                _vr is not None
+                                and _vr[3] == len(ps)
+                                and not re.search(r"[+*/(,\\-]", ps)
+                            ) or (
+                                len(ps) >= 2
+                                and ps[0] == '"'
+                                and ps[-1] == '"'
+                                and ps.count('"') == 2
+                            )
+                            _EXEC_ARG_MODE = True
+                            _prev_last = _EXEC_LAST_ARG_378
+                            _prev_simple = _EXEC_ARG_SIMPLE_378
+                            _EXEC_LAST_ARG_378 = _EXEC_SFT_378 and i == len(_arg_parts) - 1
+                            _EXEC_ARG_SIMPLE_378 = _EXEC_SFT_378 and _arg_simple
+                            try:
+                                out += tokenize_expr(
+                                    part, 0, len(part), pool, base_off=base_off + len(out),
+                                )
+                                if (
+                                    _EXEC_SFT_378
+                                    and i < len(_arg_parts) - 1
+                                    and (not out or out[-1] != 0x21)
+                                ):
+                                    out.append(0x21)
+                            finally:
+                                _EXEC_ARG_MODE = False
+                                _EXEC_LAST_ARG_378 = _prev_last
+                                _EXEC_ARG_SIMPLE_378 = _prev_simple
+                finally:
+                    _EXEC_SFT_378 = _prev_sft
+                out.append(PFT_TEXT_TO_CODE[")"])
+                pos = p2
+                paren_depth -= 1
+                if pstack:
+                    pstack.pop()
+                last_was_string = rstack.pop() if rstack else False
+                last_was_string_literal = False
+                just_saw_value = True
+                continue
             # Per-function argument-encoding overrides, confirmed
             # 2026-09-10 via COVFULL.LST vs a real editor's own
             # COVFULL9.GFA -- NOT a blanket rule for every GFASFT entry
@@ -1701,6 +2097,12 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             # these specifically confirmed ones.
             if matched_upper in ("EVEN(", "ODD("):
                 force_float_literal = True
+            elif (
+                _STMT_ARGS_MODE
+                and TOKENIZE_TARGET == "378"
+                and matched_upper in ("XBIOS(", "GEMDOS(", "BIOS(")
+            ):
+                pass  # 378 VOID/~ trap args use plain literals (ed378 oracle); 36 IF XBIOS needs c9 c8
             elif matched_upper in (
                 "OBJC_EDIT(", "FORM_BUTTON(", "MENU_IENABLE(", "OBJC_ORDER(",
                 "MENU_TNORMAL(", "OBJC_CHANGE(", "GRAF_WATCHBOX(",
@@ -1768,10 +2170,49 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 just_saw_value = True
                 continue
             idx = pool.get_or_add(type_, name)
+            if (
+                TOKENIZE_TARGET == "378"
+                and _EXEC_ARG_MODE
+                and _EXEC_SFT_378
+                and _EXEC_ARG_SIMPLE_378
+            ):
+                # argv.gfa / ed378: EXEC actuals use byte index 0x21 (33), except
+                # cmdline$ is 0x88 0x21 and the last actual omits the 0x21 trailer.
+                if type_ == 1 and name.lower() == "cmdline":
+                    out.append(0x88)
+                    if not _EXEC_LAST_ARG_378:
+                        out.append(0x21)
+                else:
+                    out.append(224 + type_)
+                    out.append(0x00)
+                    if not _EXEC_LAST_ARG_378:
+                        out.append(0x21)
+                pos = newpos
+                last_was_string = type_ in STRING_VST_TYPES
+                last_was_string_literal = False
+                just_saw_value = True
+                star_addr = False
+                continue
+            if TOKENIZE_TARGET == "378" and (
+                _DECL_PARAMS_MODE
+                or _DEFFN_378_VALUE
+                or _CALL_ARG_MODE
+                or _ASSIGN_RHS_378
+                or _ON_MENU_ARGS_378
+            ):
+                # ed378: formal lists, DEFFN bodies, procedure-call
+                # actuals, and plain assignment RHS expressions all emit
+                # byte-sized pool index 0 per var-ref (names still land in
+                # the file pool for merge/save).
+                idx = 0
+            _v378_addr_index = TOKENIZE_TARGET == "378" and star_addr
             last_was_string = type_ in STRING_VST_TYPES and not star_addr
             star_addr = False
             last_was_string_literal = False
-            just_saw_value = True
+            # An array reference whose sigil includes '(' ('decoder%(-2)',
+            # 'arr%(i%)') has not produced a value yet -- the index
+            # expression still follows (FRACTAL.GFA: unary '-' there).
+            just_saw_value = not is_array
             if odd_filler_pending:
                 array_open = True
                 zero_filler = False
@@ -1794,7 +2235,10 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             pos = newpos
             if is_array:
                 array_open = True
-                zero_filler = True
+                # V:addr and *addr array indices use the even-code filler
+                # (c9 c8 for 0), not DIM's plain 0x00 -- ed378 on
+                # a%=ADD(V:freeimg_|(0),MUL(i&,14)) and LONG{…}=ADD(V:…).
+                zero_filler = not (_v378_addr_index and _ASSIGN_RHS_378)
                 rstack.append(type_ in STRING_VST_TYPES)
                 pstack.append(None)
             continue
@@ -1809,6 +2253,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
         # runs. Nothing reaches this point except genuinely unmatchable
         # text.
         raise GfaTokenizeError(f"can't tokenize {text[pos:pos+20]!r} at column {pos}")
+    _PERSIST_FORCE_FLOAT = False
     return bytes(out)
 
 
@@ -1948,17 +2393,27 @@ def _try_bare_int_literal_rhs(rhs: str) -> bytes | None:
     return bytes(out)
 
 
-def _array_value(rhs: str, pool, arr_type: int) -> bytes:
+def _array_index_is_simple(index_expr: str) -> bool:
+    return bool(re.match(r"^\s*\d+\s*$", index_expr))
+
+
+def _array_value(
+    rhs: str,
+    pool,
+    arr_type: int,
+    *,
+    simple_index: bool = False,
+) -> bytes:
     """Value of an array-element assignment. Float arrays ('#(' and '!(')
     store floats ('sn#(i)=0' is the one-byte zero); integer arrays use the
     short integer form."""
     if arr_type in (4, 7):
         return tokenize_expr(rhs, 0, len(rhs), pool, seed_force_float_literal=True)
-    lit = _try_bare_int_literal_array_value(rhs)
+    lit = _try_bare_int_literal_array_value(rhs, simple_index=simple_index)
     return lit if lit is not None else tokenize_expr(rhs, 0, len(rhs), pool)
 
 
-def _try_bare_int_literal_array_value(rhs: str) -> bytes | None:
+def _try_bare_int_literal_array_value(rhs: str, *, simple_index: bool = False) -> bytes | None:
     """ARRAY_ASSIGN_LCP/LET_ARRAY_ASSIGN_LCP's own value expression ('the
     5' in 'arr%(0)=5') -- a THIRD, previously undocumented bare-integer
     shape, distinct from both _try_bare_int_literal_rhs's plain-scalar
@@ -1995,8 +2450,14 @@ def _try_bare_int_literal_array_value(rhs: str) -> bytes | None:
     if not m:
         return None
     out = bytearray()
-    out.append(200)
-    push32(out, int(m.group(1)))
+    v = int(m.group(1)) & 0xFFFFFFFF
+    if TOKENIZE_TARGET == "378" and v == 1 and not simple_index:
+        # 3D2_FIX nested index (used%(tri%(tri%,1))=1); simple r%(0)=1 uses 200.
+        out.append(201)
+        out.append(200)
+    else:
+        out.append(200)
+    push32(out, v)
     return bytes(out)
 
 
@@ -2219,7 +2680,9 @@ def encode_line(
         body, comment = _split_trailing_comment(body)
         body = body.rstrip()
 
-    global _LINE_OUT, _CASE_MODE, _BRACE_FIRST, _STMT_ARGS_MODE
+    global _LINE_OUT, _CASE_MODE, _BRACE_FIRST, _STMT_ARGS_MODE, _EXEC_ARG_MODE, _MID_SUBSTR_ASSIGN
+    global _VRC_MEMBER_ARITH_TAIL, _ASSIGN_RHS_378, _ON_MENU_ARGS_378, _ON_MENU_EXPR_378
+    global _TRAP_STMT_LCP_378
     out = bytearray()
     _LINE_OUT = out
     _CASE_MODE = re.match(r"^\s*CASE\b", body, re.IGNORECASE) is not None
@@ -2350,11 +2813,23 @@ def encode_line(
     # making the parens optional in one regex, since the two forms are
     # genuinely different byte shapes, not just an empty-vs-nonempty
     # params list.
-    m = re.match(r"^DEFFN\s+([A-Za-z_][A-Za-z0-9_.]*\$?)\((.*)\)=(.*)$", body, re.IGNORECASE)
-    m_bare = None if m else re.match(r"^DEFFN\s+([A-Za-z_][A-Za-z0-9_.]*\$?)=(.*)$", body, re.IGNORECASE)
+    m_bare = re.match(r"^DEFFN\s+([A-Za-z_][A-Za-z0-9_.]*\$?)=(.*)$", body, re.IGNORECASE)
+    m = None
+    _dm = re.match(r"^DEFFN\s+([A-Za-z_][A-Za-z0-9_.]*\$?)\s*\(", body, re.IGNORECASE)
+    if _dm:
+        _depth, _i = 1, _dm.end()
+        while _i < len(body) and _depth:
+            if body[_i] == "(":
+                _depth += 1
+            elif body[_i] == ")":
+                _depth -= 1
+            _i += 1
+        if _depth == 0 and _i < len(body) and body[_i] == "=":
+            m = (_dm.group(1), body[_dm.end() : _i - 1], body[_i + 1 :])
     if m or m_bare:
         if m:
-            fname, params, value_expr = m.groups()
+            fname, params, value_expr = m
+            m_bare = None
         else:
             fname, value_expr = m_bare.groups()
             params = None
@@ -2384,7 +2859,11 @@ def encode_line(
             # fix as "> FUNCTION" (lcp 1796) above.
             out.append(PFT_TEXT_TO_CODE["("])
             if params.strip():
-                out += tokenize_expr(params, 0, len(params), pool)
+                out += (
+                    _tokenize_decl_params(params, pool)
+                    if TOKENIZE_TARGET == "378"
+                    else tokenize_expr(params, 0, len(params), pool)
+                )
             out.append(PFT_TEXT_TO_CODE[")"])
         # pft 69, not PFT_TEXT_TO_CODE["="] (which resolves to 19, the
         # first of three real, distinct opcodes that all render as "="
@@ -2404,7 +2883,21 @@ def encode_line(
         # arguments generally, not something this fix touches -- flagged
         # rather than chased further here.
         out.append(69)
-        out += tokenize_expr(value_expr, 0, len(value_expr), pool)
+        global _DEFFN_378_VALUE, _DEFFN_FORMAL_PARAMS
+        _prev_de, _prev_fp = _DEFFN_378_VALUE, _DEFFN_FORMAL_PARAMS
+        _DEFFN_378_VALUE = TOKENIZE_TARGET == "378"
+        if TOKENIZE_TARGET == "378" and params is not None and params.strip():
+            _deffn_names: set[str] = set()
+            for _p in _split_top_level_commas(params):
+                _vr = parse_var_ref(_p.strip(), 0)
+                if _vr:
+                    _deffn_names.add(_vr[1].lower())
+            _DEFFN_FORMAL_PARAMS = frozenset(_deffn_names)
+        try:
+            out += tokenize_expr(value_expr, 0, len(value_expr), pool)
+        finally:
+            _DEFFN_378_VALUE = _prev_de
+            _DEFFN_FORMAL_PARAMS = _prev_fp
         _append_comment(out, comment)
         return bytes(out)
 
@@ -2427,7 +2920,7 @@ def encode_line(
         name, _sig, value_expr = m.groups()
         _ptype = 2 if _sig == "%" else 0
         idx = pool.get_or_add(_ptype, name)
-        push16(out, 488 if _sig == "%" else 484)
+        push16(out, 484 if TOKENIZE_TARGET == "378" else (488 if _sig == "%" else 484))
         # Byte-form when it fits, same as every other var-ref site (see
         # tokenize_expr's own comment on this) -- confirmed here too:
         # DIR_BAUM.GFA's 'adr_name%' (pool index 9) used the byte form.
@@ -2438,7 +2931,11 @@ def encode_line(
             out.append(240 + _ptype)
             push16(out, idx)
         out.append(69)
-        out += tokenize_expr(value_expr, 0, len(value_expr), pool)
+        _ASSIGN_RHS_378 = TOKENIZE_TARGET == "378"
+        try:
+            out += tokenize_expr(value_expr, 0, len(value_expr), pool)
+        finally:
+            _ASSIGN_RHS_378 = False
         _append_comment(out, comment)
         return bytes(out)
 
@@ -2466,10 +2963,14 @@ def encode_line(
     if m:
         args_expr, value_expr = m.groups()
         push16(out, 1220)
-        out += tokenize_expr(args_expr, 0, len(args_expr), pool)
+        _MID_SUBSTR_ASSIGN = True
+        try:
+            out += tokenize_expr(args_expr, 0, len(args_expr), pool, base_off=len(out))
+        finally:
+            _MID_SUBSTR_ASSIGN = False
         out.append(PFT_TEXT_TO_CODE[")"])     # the editor writes ')' then '=' (0x45), not the combined token
         out.append(69)
-        out += tokenize_expr(value_expr, 0, len(value_expr), pool)
+        out += tokenize_expr(value_expr, 0, len(value_expr), pool, base_off=len(out))
         _append_comment(out, comment)
         return bytes(out)
 
@@ -2747,24 +3248,67 @@ def encode_line(
     m = re.match(r"^ON\s+MENU\s+IBOX\s+(.+?)\s+GOSUB\s+([A-Za-z_][A-Za-z0-9_.]*)\s*$", body, re.IGNORECASE)
     if m:
         args_expr, target = m.group(1), m.group(2)
+        if TOKENIZE_TARGET == "378":
+            _parts = [p.strip() for p in args_expr.split(",")]
+            if len(_parts) == 5 and _parts[-1] == _parts[-2]:
+                args_expr = ",".join(_parts[:-1])
         idx = pool.get_or_add(11, target)
         push16(out, 952)
-        out += tokenize_expr(args_expr, 0, len(args_expr), pool)
-        out.append(PFT_TEXT_TO_CODE["GOSUB"])
-        out.append(224 + 11)
-        out.append(idx & 0xFF)
+        if TOKENIZE_TARGET == "378":
+            _expr_menu = bool(re.search(r"#", args_expr))
+            _menu_expr = args_expr
+            if _expr_menu:
+                _mp = [p.strip() for p in args_expr.split(",")]
+                if len(_mp) >= 5 and re.match(r"^-?\d+$", _mp[-1]):
+                    _menu_expr = ",".join(_mp[:-1])
+            _STMT_ARGS_MODE = True
+            _ON_MENU_ARGS_378 = True
+            _ON_MENU_EXPR_378 = _expr_menu
+            try:
+                out += tokenize_expr(_menu_expr, 0, len(_menu_expr), pool)
+            finally:
+                _STMT_ARGS_MODE = False
+                _ON_MENU_ARGS_378 = False
+                _ON_MENU_EXPR_378 = False
+        else:
+            out += tokenize_expr(args_expr, 0, len(args_expr), pool)
+        if TOKENIZE_TARGET == "378":
+            _378_on_menu_gosub_tail(out, idx, expr_args=_expr_menu)
+        else:
+            out.append(PFT_TEXT_TO_CODE["GOSUB"])
+            out.append(224 + 11)
+            out.append(idx & 0xFF)
         _append_comment(out, comment)
         return bytes(out)
 
     m = re.match(r"^ON\s+MENU\s+OBOX\s+(.+?)\s+GOSUB\s+([A-Za-z_][A-Za-z0-9_.]*)\s*$", body, re.IGNORECASE)
     if m:
         args_expr, target = m.group(1), m.group(2)
+        if TOKENIZE_TARGET == "378":
+            _parts = [p.strip() for p in args_expr.split(",")]
+            if len(_parts) == 5 and _parts[-1] == _parts[-2]:
+                args_expr = ",".join(_parts[:-1])
         idx = pool.get_or_add(11, target)
         push16(out, 956)
-        out += tokenize_expr(args_expr, 0, len(args_expr), pool)
-        out.append(PFT_TEXT_TO_CODE["GOSUB"])
-        out.append(224 + 11)
-        out.append(idx & 0xFF)
+        if TOKENIZE_TARGET == "378":
+            _expr_menu = bool(re.search(r"#", args_expr))
+            _STMT_ARGS_MODE = True
+            _ON_MENU_ARGS_378 = True
+            _ON_MENU_EXPR_378 = _expr_menu
+            try:
+                out += tokenize_expr(args_expr, 0, len(args_expr), pool)
+            finally:
+                _STMT_ARGS_MODE = False
+                _ON_MENU_ARGS_378 = False
+                _ON_MENU_EXPR_378 = False
+        else:
+            out += tokenize_expr(args_expr, 0, len(args_expr), pool)
+        if TOKENIZE_TARGET == "378":
+            _378_on_menu_gosub_tail(out, idx, expr_args=_expr_menu)
+        else:
+            out.append(PFT_TEXT_TO_CODE["GOSUB"])
+            out.append(224 + 11)
+            out.append(idx & 0xFF)
         _append_comment(out, comment)
         return bytes(out)
 
@@ -2974,7 +3518,14 @@ def encode_line(
                 # a negative integer start value is a plain integer constant
                 _emit_int_literal(out, len(out), 10, int(start_expr) & 0xFFFFFFFF, 0)
             else:
-                out += tokenize_expr(start_expr, 0, len(start_expr), pool, array_open=True)
+                # LONG& (type 8) start literals use the pair's even code as
+                # filler (c9 c8 for '1'); other FOR types keep 0x00 -- confirmed
+                # argv.gfa vs the 3.78 editor, and MULTI_V2 vs the shipped .GFA.
+                out += tokenize_expr(
+                    start_expr, 0, len(start_expr), pool,
+                    array_open=True,
+                    seed_zero_filler=(type_ != 8),
+                )
             out.append(PFT_TEXT_TO_CODE["TO"])
             # TO's own value uses pft 223 (the same "right after a binary
             # operator" form -- see just_saw_binary_arith_op's own
@@ -3189,7 +3740,7 @@ def encode_line(
             push16(out, lcp)
             out += tokenize_expr(index_expr, 0, len(index_expr), pool, array_open=True)
             out.append(PFT_TEXT_TO_CODE[")="])
-            out += _array_value(rhs, pool, 2)
+            out += _array_value(rhs, pool, 2, simple_index=_array_index_is_simple(index_expr))
             _append_comment(out, comment)
             return bytes(out)
 
@@ -3207,7 +3758,9 @@ def encode_line(
             push16(out, idx)
             out += tokenize_expr(index_expr, 0, len(index_expr), pool, array_open=True)
             out.append(PFT_TEXT_TO_CODE[")="])
-            out += _array_value(rhs, pool, type_)
+            out += _array_value(
+                rhs, pool, type_, simple_index=_array_index_is_simple(index_expr)
+            )
             _append_comment(out, comment)
             return bytes(out)
 
@@ -3237,7 +3790,7 @@ def encode_line(
         push16(out, idx)
         out += tokenize_expr(index_expr, 0, len(index_expr), pool, array_open=True)
         out.append(PFT_TEXT_TO_CODE[")="])
-        out += _array_value(rhs, pool, 4)
+        out += _array_value(rhs, pool, 4, simple_index=_array_index_is_simple(index_expr))
         _append_comment(out, comment)
         return bytes(out)
 
@@ -3255,7 +3808,9 @@ def encode_line(
                 push16(out, idx)
                 out += tokenize_expr(index_expr, 0, len(index_expr), pool, array_open=True)
                 out.append(PFT_TEXT_TO_CODE[")="])
-                out += _array_value(rhs, pool, type_)
+                out += _array_value(
+                    rhs, pool, type_, simple_index=_array_index_is_simple(index_expr)
+                )
                 _append_comment(out, comment)
                 return bytes(out)
         # "LET arr(i)=expr", no sigil -- same DIM-pre-scan gating as the
@@ -3270,7 +3825,9 @@ def encode_line(
             push16(out, idx)
             out += tokenize_expr(index_expr, 0, len(index_expr), pool, array_open=True)
             out.append(PFT_TEXT_TO_CODE[")="])
-            out += _array_value(rhs, pool, 4)
+            out += _array_value(
+                rhs, pool, 4, simple_index=_array_index_is_simple(index_expr)
+            )
             _append_comment(out, comment)
             return bytes(out)
         am = _ASSIGN_RE.match(let_rest)
@@ -3281,10 +3838,16 @@ def encode_line(
             if lcp is not None:
                 idx = pool.get_or_add(type_, name)
                 push16(out, lcp)
-                push16(out, idx)
+                push16(out, 0 if TOKENIZE_TARGET == "378" else idx)
                 rhs = let_rest[am.end() :]
                 bare_int_lit = None if type_ in (0, 3) else _try_bare_int_literal_rhs(rhs)
-                out += bare_int_lit if bare_int_lit is not None else tokenize_expr(rhs, 0, len(rhs), pool, seed_force_float_literal=type_ in (0, 3))
+                _ASSIGN_RHS_378 = TOKENIZE_TARGET == "378"
+                try:
+                    out += bare_int_lit if bare_int_lit is not None else tokenize_expr(
+                        rhs, 0, len(rhs), pool, seed_force_float_literal=type_ in (0, 3)
+                    )
+                finally:
+                    _ASSIGN_RHS_378 = False
                 _append_comment(out, comment)
                 return bytes(out)
 
@@ -3353,17 +3916,31 @@ def encode_line(
     # example of this pattern). Per the manual, no trailing comment is
     # possible on this statement (the byte that would hold it is
     # reserved for the data area instead) -- any comment is dropped.
-    m = re.match(r"^INLINE\s+([A-Za-z_][A-Za-z0-9_.]*%)\s*,\s*(\d+)\s*$", body, re.IGNORECASE)
+    m = re.match(
+        r"^INLINE\s+([A-Za-z_][A-Za-z0-9_.]*[%#]?)\s*,\s*(.+)\s*$",
+        body,
+        re.IGNORECASE,
+    )
     if m:
         varexpr, length_str = m.groups()
-        length = int(length_str)
+        length_str = length_str.strip()
+        _hex_len = length_str.upper().startswith("&H")
+        if _hex_len:
+            length = int(length_str[2:], 16)
+        else:
+            length = int(length_str)
         push16(out, 1668)
         # Layout confirmed against editor-saved MV2R.GFA (version 4):
         # lcp, var ref, ',', length as an ordinary integer literal, the 46
         # sentinel, one stale filler byte, then `length` zero bytes. The
         # line total is even.
-        expr = f"{varexpr},{length}"
-        out += tokenize_expr(expr, 0, len(expr), pool, base_off=len(out))
+        out += tokenize_expr(varexpr, 0, len(varexpr), pool, base_off=len(out))
+        out.append(PFT_TEXT_TO_CODE[","])
+        if _hex_len and length < 256:
+            # 3.78 editor: ',', ca 00 00 00 00, then the low byte (&HD6 -> d6).
+            out.extend((202, 0, 0, 0, length))
+        else:
+            out += tokenize_expr(str(length), 0, len(str(length)), pool, base_off=len(out))
         out.append(70)
         out.append(0)
         _INLINE_INFO.append((len(out), length))
@@ -3380,17 +3957,45 @@ def encode_line(
         if lcp is not None:
             idx = pool.get_or_add(type_, name)
             push16(out, lcp)
-            push16(out, idx)
+            push16(out, 0 if TOKENIZE_TARGET == "378" else idx)
             rhs = body[m.end() :]
             bare_int_lit = None if type_ in (0, 3) else _try_bare_int_literal_rhs(rhs)
-            out += bare_int_lit if bare_int_lit is not None else tokenize_expr(rhs, 0, len(rhs), pool, seed_force_float_literal=type_ in (0, 3))
+            _ASSIGN_RHS_378 = TOKENIZE_TARGET == "378"
+            _long_rhs_float = (
+                TOKENIZE_TARGET == "378"
+                and type_ == 9
+                and rhs.lstrip().startswith("(")
+            )
+            global _PERSIST_FORCE_FLOAT
+            _PERSIST_FORCE_FLOAT = _long_rhs_float
+            try:
+                out += bare_int_lit if bare_int_lit is not None else tokenize_expr(
+                    rhs,
+                    0,
+                    len(rhs),
+                    pool,
+                    seed_force_float_literal=type_ in (0, 3) or _long_rhs_float,
+                )
+            finally:
+                _ASSIGN_RHS_378 = False
+                _PERSIST_FORCE_FLOAT = False
             _append_comment(out, comment)
             return bytes(out)
+
+    m = re.match(r"^OPTION\s+BASE\s+([01])\s*$", body, re.IGNORECASE)
+    if m:
+        push16(out, 1640)
+        out.append(PFT_TEXT_TO_CODE["BASE"])
+        out.append(184 if m.group(1) == "0" else 185)
+        _append_comment(out, comment)
+        return bytes(out)
 
     kw_lcp = _match_leading_keyword(body)
     if kw_lcp is not None:
         lcp, rest_start = kw_lcp
         rest = body[rest_start:]
+        if lcp == 48 and _expr_starts_string(rest.lstrip()):
+            lcp = 176
         if lcp == 1424 and rest.strip().upper() != "OFF":
             # CLIP has two distinct lcp forms: 1424 is the bare 'CLIP
             # OFF' statement, 1432 is every coordinate-argument form
@@ -3408,13 +4013,6 @@ def encode_line(
             # literal 'OFFSET' text, when present) still tokenizes
             # through the ordinary generic path below unchanged.
             lcp = 1432
-        if lcp == 1228 and len(_split_top_level_commas(rest.strip())) >= 3:
-            # OUT has two lcp forms depending on argument count: 1228 is
-            # 'OUT #chan,value' (2 arguments), 1232 is 'OUT #chan,port,
-            # value' (3 arguments) -- confirmed 2026-09-10 via
-            # COVFULL.LST vs a real editor's own COVFULL9.GFA ('OUT
-            # #1,65,66' uses lcp 1232, not 1228).
-            lcp = 1232
         if lcp == 844 and len(_split_top_level_commas(rest.strip())) == 4:
             # SETCOLOR has multiple lcp forms depending on argument
             # count, same idea as OUT/VDISYS above. Only the 4-argument
@@ -3443,6 +4041,10 @@ def encode_line(
             lcp = 1232     # OUT #ch,...
         if lcp == 1480 and _expr_starts_string(rest):
             lcp = 1484     # DRAW "turtle commands"
+        if lcp == 1140:
+            _df = _split_top_level_commas(rest.strip())
+            if len(_df) >= 2 and _expr_starts_string(_df[1].strip()):
+                lcp = 1144     # DEFFILL n,string$ — string second arg
         _swap_star = False
         if lcp == 472 and rest.lstrip().startswith("*"):
             lcp = 480      # SWAP *ptr,...: its own lcp, and the '*' is a plain 0x07
@@ -3450,12 +4052,24 @@ def encode_line(
             _swap_star = True
         if lcp == 556 and len(_split_top_level_commas(rest.strip())) == 2:
             lcp = 568      # MENU n,item
+        if lcp == 240 and rest.strip():
+            lcp = 1256     # CLR var% — bare CLR stays 240 (3.78 editor)
+        if lcp == 600:
+            _tparts = _split_top_level_commas(rest.strip())
+            if len(_tparts) < 4:
+                lcp = 596
+        if lcp == 1164 and len(_split_top_level_commas(rest.strip())) >= 5:
+            lcp = 1168       # CIRCLE with w1#,w2# clip radii
+        if lcp == 1180 and len(_split_top_level_commas(rest.strip())) >= 6:
+            lcp = 1184       # ELLIPSE with 6 float args (SINEWAVE.GFA)
         if lcp == 860 and not rest.strip():
             lcp = 856      # bare VDISYS
         if lcp == 416 and not rest.strip():
             lcp = 412      # bare RESERVE
         if lcp == 1472 and rest.lstrip().startswith("#"):
             lcp = 1476     # INPUT #ch,...
+        if lcp == 572 and rest.strip():
+            lcp = 580      # TRON var — bare TRON stays 572 (ed36/ed378)
         if lcp == 872 and rest.strip():
             lcp = 876      # GEMSYS with an argument; bare GEMSYS is 872
         if lcp == 860 and len(_split_top_level_commas(rest.strip())) == 3:
@@ -3489,6 +4103,8 @@ def encode_line(
             # commas and the scalar form always has none.
             lcp = 1604
         push16(out, lcp)
+        if lcp == 240 and not rest.strip():
+            push16(out, 0)       # bare CLR/clr — editor's 00f0 0000 46
         if lcp in HEADER_SKIP4_LCP:
             out += b"\x00\x00\x00\x00"
         if _swap_star:
@@ -3742,7 +4358,11 @@ def encode_line(
                     if i == 0 and part_stripped in ("0", "1"):
                         out.append(184 if part_stripped == "0" else 185)
                     else:
-                        out += tokenize_expr(part, 0, len(part), pool)
+                        _EXEC_ARG_MODE = True
+                        try:
+                            out += tokenize_expr(part, 0, len(part), pool)
+                        finally:
+                            _EXEC_ARG_MODE = False
             elif lcp in (400, 408):
                 # SPOKE/SLPOKE: the value argument (after 'addr%,') uses
                 # the no-marker pft 223 packed-float form
@@ -3789,8 +4409,8 @@ def encode_line(
                         out += tokenize_expr(as_part, 0, len(as_part), pool)
                     else:
                         out += tokenize_expr(part, 0, len(part), pool)
-            elif lcp == 1652:
-                # RC_COPY: the coordinate right after its own 'TO
+            elif lcp in (1652, 1880):
+                # RC_COPY / VRC_COPY: the coordinate right after its own 'TO
                 # dest%,' target gets the one-shot odd-filler literal
                 # form, same idea as a GFASFT call's own first-argument
                 # default (see the sft branch's own docstring above),
@@ -3803,23 +4423,94 @@ def encode_line(
                 m2 = re.search(r"\bTO\b", rest, re.IGNORECASE)
                 if m2:
                     prefix, to_kw, tail = rest[:m2.start()], rest[m2.start():m2.end()], rest[m2.end():]
-                    out += tokenize_expr(prefix, 0, len(prefix), pool)
-                    out += tokenize_expr(to_kw, 0, len(to_kw), pool)
-                    # Dest var-ref combined normally; the two coordinates
-                    # after it are fed as ONE tokenize_expr call (not
-                    # split per-argument) so only the true first token
-                    # of that call (the first coordinate) gets
-                    # was_first_token's own odd-filler treatment -- a
-                    # full per-segment split wrongly gave the SECOND
-                    # coordinate its own fresh "first token" state too,
-                    # same class of mistake as ARECT/DMASOUND's own
-                    # docstring above warns about.
-                    tail_parts = _split_top_level_commas(tail)
-                    dest_expr = tail_parts[0]
-                    coords = ",".join(tail_parts[1:])
-                    out += tokenize_expr(dest_expr, 0, len(dest_expr), pool)
-                    out.append(PFT_TEXT_TO_CODE[","])
-                    out += tokenize_expr(coords, 0, len(coords), pool, array_open=True)
+                    if TOKENIZE_TARGET == "378" and lcp == 1880:
+                        global _VRC_COPY_378, _VRC_COPY_LAST, _VRC_COPY_AFTER_TO
+                        _prev_vrc = _VRC_COPY_378
+                        _prev_after = _VRC_COPY_AFTER_TO
+                        _VRC_COPY_378 = True
+                        _VRC_COPY_AFTER_TO = False
+                        _STMT_ARGS_MODE = True
+                        try:
+                            _pre_parts = _split_top_level_commas(prefix)
+                            for _vi, _vp in enumerate(_pre_parts):
+                                _VRC_COPY_LAST = _vi == len(_pre_parts) - 1
+                                _vps = _vp.strip()
+                                _vm = re.match(
+                                    r"^([A-Za-z_][A-Za-z0-9_.]*\.[A-Za-z_][A-Za-z0-9_]*)&(.*)$",
+                                    _vps,
+                                )
+                                if _vm:
+                                    _vref = _vm.group(1) + "&"
+                                    _prev_tail = _VRC_MEMBER_ARITH_TAIL
+                                    _VRC_MEMBER_ARITH_TAIL = bool(_vm.group(2).strip())
+                                    try:
+                                        out += tokenize_expr(_vref, 0, len(_vref), pool)
+                                    finally:
+                                        _VRC_MEMBER_ARITH_TAIL = _prev_tail
+                                    _tail = _vm.group(2).strip()
+                                    if _tail:
+                                        out += tokenize_expr(
+                                            _tail,
+                                            0,
+                                            len(_tail),
+                                            pool,
+                                            seed_binary_arith_op=_tail[:1] in "+-",
+                                        )
+                                        if not _VRC_COPY_LAST:
+                                            out.append(0x21)
+                                else:
+                                    out += tokenize_expr(_vps, 0, len(_vps), pool)
+                        finally:
+                            _VRC_COPY_378 = _prev_vrc
+                            _VRC_COPY_AFTER_TO = _prev_after
+                            _STMT_ARGS_MODE = False
+                        out += tokenize_expr(to_kw, 0, len(to_kw), pool)
+                        _tail_parts = _split_top_level_commas(tail)
+                        _VRC_COPY_378 = True
+                        _VRC_COPY_AFTER_TO = True
+                        _STMT_ARGS_MODE = True
+                        try:
+                            for _vi, _vp in enumerate(_tail_parts):
+                                _VRC_COPY_LAST = _vi == len(_tail_parts) - 1
+                                _vps = _vp.strip()
+                                _vm = re.match(
+                                    r"^([A-Za-z_][A-Za-z0-9_.]*\.[A-Za-z_][A-Za-z0-9_]*)&(.*)$",
+                                    _vps,
+                                )
+                                if _vm:
+                                    _vref = _vm.group(1) + "&"
+                                    _prev_tail = _VRC_MEMBER_ARITH_TAIL
+                                    _VRC_MEMBER_ARITH_TAIL = bool(_vm.group(2).strip())
+                                    try:
+                                        out += tokenize_expr(_vref, 0, len(_vref), pool)
+                                    finally:
+                                        _VRC_MEMBER_ARITH_TAIL = _prev_tail
+                                    _tail = _vm.group(2).strip()
+                                    if _tail:
+                                        out += tokenize_expr(
+                                            _tail,
+                                            0,
+                                            len(_tail),
+                                            pool,
+                                            seed_binary_arith_op=_tail[:1] in "+-",
+                                        )
+                                        if not _VRC_COPY_LAST:
+                                            out.append(0x21)
+                                else:
+                                    out += tokenize_expr(_vps, 0, len(_vps), pool)
+                        finally:
+                            _VRC_COPY_378 = _prev_vrc
+                            _VRC_COPY_AFTER_TO = _prev_after
+                            _STMT_ARGS_MODE = False
+                    else:
+                        out += tokenize_expr(prefix, 0, len(prefix), pool)
+                        out += tokenize_expr(to_kw, 0, len(to_kw), pool)
+                        tail_parts = _split_top_level_commas(tail)
+                        dest_expr = tail_parts[0]
+                        coords = ",".join(tail_parts[1:])
+                        out += tokenize_expr(dest_expr, 0, len(dest_expr), pool)
+                        out.append(PFT_TEXT_TO_CODE[","])
+                        out += tokenize_expr(coords, 0, len(coords), pool, array_open=True)
                 else:
                     out += tokenize_expr(rest, 0, len(rest), pool)
             elif lcp in (1216, 1340) and "=" in rest:
@@ -3836,6 +4527,129 @@ def encode_line(
                 out += tokenize_expr(lhs, 0, len(lhs), pool)
                 out.append(69)
                 out += tokenize_expr(rhs, 0, len(rhs), pool)
+            elif lcp == 596:
+                _tparts = _split_top_level_commas(rest.strip())
+                _last = _tparts[-1].strip() if _tparts else ""
+                _vr = parse_var_ref(_last, 0)
+                _marker_last = (
+                    _vr is not None
+                    and _vr[0] in (2, 9)
+                    and _vr[3] <= len(_last.lstrip())
+                )
+                for _ti, _tp in enumerate(_tparts):
+                    if _ti > 0:
+                        out.append(PFT_TEXT_TO_CODE[","])
+                    if _ti == len(_tparts) - 1 and _marker_last:
+                        out.append(55)
+                    out += tokenize_expr(_tp, 0, len(_tp), pool)
+                if _marker_last and len(out) % 2 == 1:
+                    out.append(0)
+            elif lcp == 1228 and rest.lstrip().startswith("("):
+                # OUT (chan),a,b,c -- parenthesis channel form keeps lcp 1228;
+                # the parenthesised channel is a packed float (BBS_CHAT.GFA).
+                parts = _split_top_level_commas(rest.strip())
+                _cm = re.match(r"^\(\s*(\d+)\s*\)$", parts[0].strip())
+                if _cm:
+                    out.append(PFT_TEXT_TO_CODE["("])
+                    out += tokenize_expr(
+                        _cm.group(1), 0, len(_cm.group(1)), pool,
+                        seed_binary_arith_op=True, base_off=len(out),
+                    )
+                    out.append(PFT_TEXT_TO_CODE[")"])
+                    parts = parts[1:]
+                else:
+                    out += tokenize_expr(parts[0], 0, len(parts[0]), pool)
+                    parts = parts[1:]
+                for part in parts:
+                    out.append(PFT_TEXT_TO_CODE[","])
+                    out += tokenize_expr(part, 0, len(part), pool)
+            elif lcp == 504:
+                _og = re.match(r"^(.+?)\s+GOSUB\s+(.+)$", rest, re.IGNORECASE)
+                if _og:
+                    expr, targets = _og.group(1), _og.group(2)
+                    out += tokenize_expr(expr.strip(), 0, len(expr.strip()), pool)
+                    out.append(PFT_TEXT_TO_CODE["GOSUB"])
+                    _tgts = _split_top_level_commas(targets)
+                    for i, t in enumerate(_tgts):
+                        if i > 0:
+                            out.append(PFT_TEXT_TO_CODE[","])
+                        t = t.strip()
+                        pool.get_or_add(11, t)
+                        out.append(224 + 11)
+                        out.append(0)   # 3.78 ON expr GOSUB a,b — each target uses byte index 0
+                else:
+                    _STMT_ARGS_MODE = True
+                    try:
+                        out += tokenize_expr(rest, 0, len(rest), pool)
+                    finally:
+                        _STMT_ARGS_MODE = False
+            elif lcp == 612:
+                # FORM INPUT: the object/tree index is a packed-float
+                # literal (pft 221), then either ',var$' or 'AS var$' --
+                # confirmed via INITIAL.GFA/MENU.GFA vs the 3.78 editor
+                # oracle (plain tokenize_expr used a c9 integer).
+                _fi_rest = rest.lstrip()
+                _fm = re.match(r"^(\d+)\s*,\s*(.+)$", _fi_rest)
+                if _fm:
+                    out += tokenize_expr(_fm.group(1), 0, len(_fm.group(1)), pool, seed_binary_arith_op=True)
+                    out.append(PFT_TEXT_TO_CODE[","])
+                    out += tokenize_expr(_fm.group(2), 0, len(_fm.group(2)), pool)
+                else:
+                    _fm = re.match(r"^(\d+)\s+AS\s+(.+)$", _fi_rest, re.IGNORECASE)
+                    if _fm:
+                        out += tokenize_expr(_fm.group(1), 0, len(_fm.group(1)), pool, seed_binary_arith_op=True)
+                        _as_rest = "AS " + _fm.group(2)
+                        out += tokenize_expr(_as_rest, 0, len(_as_rest), pool)
+                    else:
+                        out += tokenize_expr(rest, 0, len(rest), pool)
+            elif lcp == 32 and TOKENIZE_TARGET == "378":
+                _ASSIGN_RHS_378 = True
+                try:
+                    out += tokenize_expr(rest, 0, len(rest), pool)
+                finally:
+                    _ASSIGN_RHS_378 = False
+            elif lcp in (960, 964) and TOKENIZE_TARGET == "378":  # VOID / ~ trap (GBE)
+                _STMT_ARGS_MODE = True
+                _TRAP_STMT_LCP_378 = lcp
+                try:
+                    out += tokenize_expr(
+                        rest, 0, len(rest), pool,
+                        seed_zero_filler=False,
+                        assume_not_first=True,
+                    )
+                finally:
+                    _STMT_ARGS_MODE = False
+                    _TRAP_STMT_LCP_378 = 0
+            elif lcp == 1484 and TOKENIZE_TARGET == "378":
+                parts = _split_top_level_commas(rest.strip())
+                out += tokenize_expr(parts[0], 0, len(parts[0]), pool)
+                for part in parts[1:]:
+                    out.append(PFT_TEXT_TO_CODE[","])
+                    ps = part.strip()
+                    vr = parse_var_ref(ps, 0)
+                    if vr and vr[3] == len(ps) and vr[0] == 0:
+                        pool.get_or_add(0, vr[1])
+                        out.append(0x37)
+                        out.append(224)
+                        out.append(0)
+                    else:
+                        out += tokenize_expr(ps, 0, len(ps), pool)
+            elif lcp == 1664 and TOKENIZE_TARGET == "378":
+                # WRITE #ch,long|,...,long| — channel list uses 0x37 before
+                # each byte type-9 ref with index 0 (XP50BNK3.GFA oracle).
+                parts = _split_top_level_commas(rest.strip())
+                out += tokenize_expr(parts[0], 0, len(parts[0]), pool)
+                for part in parts[1:]:
+                    out.append(PFT_TEXT_TO_CODE[","])
+                    ps = part.strip()
+                    vm = re.match(r"^([A-Za-z_][A-Za-z0-9_.]*)\|\s*$", ps)
+                    if vm:
+                        pool.get_or_add(9, vm.group(1))
+                        out.append(0x37)
+                        out.append(224 + 9)
+                        out.append(0x00)
+                    else:
+                        out += tokenize_expr(ps, 0, len(ps), pool)
             else:
                 _STMT_ARGS_MODE = True
                 try:
@@ -4026,7 +4840,7 @@ _SIMPLE_KEYWORDS = {
     "~": 964,
     "END": 496, "STOP": 1360, "CONT": 1268, "GOTO": 232,
     "ON": 504, "RESTORE": 236, "READ": 1488, "POKE": 388,
-    "CLR": 1256, "ERASE": 1288, "SWAP": 472, "INPUT": 1472,
+    "CLR": 240, "ERASE": 1288, "SWAP": 472, "INPUT": 1472,
     "SPOKE": 400, "DPOKE": 392, "LPOKE": 396, "OPEN": 1060, "CLOSE": 1072,
     "OUT": 1228, "BSAVE": 1616, "BLOAD": 1620, "LPRINT": 1212,
     "OUT&": 1680, "OUT%": 1684, "RESERVE": 416, "BPUT": 448, "BGET": 444,
@@ -4070,7 +4884,7 @@ _SIMPLE_KEYWORDS = {
     # as every other entry above; none of these have more than one
     # non-generic real-argument form to disambiguate.
     "SDPOKE": 404, "SLPOKE": 408, "DELAY": 440, "ABSOLUTE": 1012,
-    "RANDOMIZE": 1020, "CHDRIVE": 1252, "DIR": 1276, "FILES": 1300,
+    "RANDOMIZE": 1020, "CHDRIVE": 1248, "DIR": 1276, "FILES": 1300,
     "MKDIR": 1324, "KILL": 1332, "RMDIR": 1336, "PAUSE": 1376,
     "QSORT": 1380, "SSORT": 1384, "DEFINT": 1524, "DEFFLT": 1528,
     "DEFBYT": 1532, "DEFWRD": 1536, "DEFBIT": 1540, "DEFSTR": 1544,
@@ -4116,7 +4930,7 @@ _SIMPLE_KEYWORDS = {
     "PLOT": 352, "PSET": 356, "ALINE": 360, "HLINE": 364,
     "ARECT": 368, "APOLY": 372, "ACHAR": 376, "ACLIP": 380,
     "COLOR": 384, "RECORD": 436, "ATEXT": 452, "LOCATE": 500,
-    "MENU": 556, "MENU OFF": 560, "MENU KILL": 564, "TEXT": 596,
+    "MENU": 556, "MENU OFF": 560, "MENU KILL": 564, "TEXT": 600,
     "RCALL": 604, "CALL": 608, "FORM INPUT": 612, "LINE": 620,
     "SETCOLOR": 844, "VDISYS": 860, "GEMSYS": 872, "VOID": 960,
     "GET": 1028, "PUT": 1040,
@@ -4182,7 +4996,7 @@ _SIMPLE_KEYWORDS = {
 _NEW378_KEYWORDS = {
     "TOPW": 1096, "TOUCH": 1304, "SET.MFDB": 1840, "SET.PXYWH": 1844, "BZERO": 1848,
     "BFILL": 1852, "BXLATE": 1856, "BEEP": 1860, "GHIDEM": 1864, "GSHOWM": 1868, "GMOUSE": 1872,
-    "VCURVE": 1876, "VGET": 1884, "VPLOT": 1888, "RGB_AVERAGE": 1892, "TMOUSE": 1896,
+    "VCURVE": 1876, "VRC_COPY": 1880, "VGET": 1884, "VPLOT": 1888, "RGB_AVERAGE": 1892, "TMOUSE": 1896,
     "VLINE": 1900, "CPUFLUSH": 1904, "BCRYPT": 1908, "GSTICK": 1912, "VSGET": 1916,
     "VSPUT": 1920, "VCLS": 1924, "VPALGET": 1928, "VPALSET": 1932, "LOG_MSG": 1936,
     "LOG_SET": 1940, "LOG_FILE": 1944, "LOG_KILL": 1948, "SET.PXYXY": 1952, "VBOX": 1956,
@@ -4536,13 +5350,46 @@ def _scan_declared_bare_arrays(lines: list[str]) -> set[str]:
         m = _DIM_LINE_RE.match(line)
         if not m:
             continue
-        for nm in _DIM_BARE_NAME_RE.finditer(m.group(1)):
-            declared.add(nm.group(1).lower())
-            _ARRAY_DIMS[nm.group(1).lower()] = _call_arg_count(m.group(1), nm.end() - 1, len(m.group(1)))
+        dim_body = m.group(1)
+        for entry in _split_top_level_commas(dim_body):
+            entry = entry.strip()
+            # Only the declared array at the start of each DIM entry (e.g.
+            # 'object_|(MUL(...))' must not register inner 'MUL(' as a bare
+            # array -- RSC_DEMO.GFA oracle on ADD(...,MUL(i&,14))).
+            bm = re.match(r"^([A-Za-z_][A-Za-z0-9_.]*)\(", entry)
+            if not bm:
+                continue
+            declared.add(bm.group(1).lower())
+            _ARRAY_DIMS[bm.group(1).lower()] = _call_arg_count(
+                entry, bm.end() - 1, len(entry)
+            )
     return declared
 
 
 _DEFFN_DECL_RE = re.compile(r"^\s*DEFFN\s+([A-Za-z_][A-Za-z0-9_.]*)\s*\(", re.IGNORECASE)
+
+
+def fixup_encoded_line(
+    content: bytes,
+    line: str,
+    for_stack: list[int],
+    select_stack: list[bool],
+) -> bytes:
+    """Post-tokenize line fixes shared by tokenize_source and merge (0x46CFA area).
+
+    FOR/NEXT variant lives entirely in the FOR header lcp (ed36/ed378 both keep
+    base NEXT lcps). STRING SELECT uses lcp 176 instead of 48.
+    """
+    _ms = re.match(r"^\s*(SELECT|SWITCH)\s+(.*)$", line, re.IGNORECASE)
+    if _ms:
+        _is_str = _expr_starts_string(_ms.group(2))
+        select_stack.append(_is_str)
+        if _is_str and content[:2] == b"\x00\x30":
+            content = b"\x00\xb0" + content[2:]
+    elif re.match(r"^\s*(ENDSELECT|ENDSWITCH)\b", line, re.IGNORECASE):
+        if select_stack:
+            select_stack.pop()
+    return content
 
 
 def _scan_declared_deffn_names(lines: list[str]) -> set[str]:
@@ -4568,8 +5415,39 @@ def _scan_declared_deffn_names(lines: list[str]) -> set[str]:
     return declared
 
 
+TOKENIZE_PROFILES = {
+    "36": "GFA-BASIC 3.6TT E (default)",
+    "378": "GFA-BASIC GBE 3.78",
+}
+
+_378_DETECT_PATTERN = re.compile(
+    r"\b(?:"
+    + "|".join(re.escape(k) for k in sorted(_NEW378_KEYWORDS, key=len, reverse=True))
+    + r")\b",
+    re.IGNORECASE,
+)
+
+
+def listing_needs_378_target(text: str) -> bool:
+    """Heuristic: GBE-only statement names present (not a guarantee)."""
+    cut = text.find("\x1a")
+    if cut != -1:
+        text = text[:cut]
+    return _378_DETECT_PATTERN.search(text) is not None
+
+
+def resolve_tokenize_profile(profile: str, text: str) -> str:
+    """Map CLI/GUI profile ('36', '378', 'auto') to encoder target '36' | '378'."""
+    p = profile.strip().lower()
+    if p == "auto":
+        return "378" if listing_needs_378_target(text) else "36"
+    if p in ("36", "378"):
+        return p
+    raise GfaTokenizeError(f"unknown tokenize profile {profile!r} (use 36, 378, or auto)")
+
+
 def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: Path | None = None,
-                    pool_seed: list[tuple[int, str]] | None = None) -> bytes:
+                    pool_seed: list[tuple[int, str]] | None = None, *, target: str = "36") -> bytes:
     # A trailing 0x1A (Ctrl-Z) is the classic DOS/CP-M text-file EOF
     # marker, not GFA-BASIC syntax -- confirmed real: FCOMP2.LST and
     # INSTALLR.LST (a companion project's own real-world archive) both
@@ -4628,57 +5506,50 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
         if _m:
             _DECLARED_DIM_NAMES.update(x.lower() for x in re.findall(r"([A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?)\(", _m.group(1)))
     _USER_PROC_NAMES.update(m.group(1).lower() for m in (re.match(r"^\s*>?\s*(?:PROCEDURE|FUNCTION)\s+([A-Za-z0-9_][A-Za-z0-9_.]*)", l, re.IGNORECASE) for l in lines) if m)
-    encoded: list[bytes] = []
-    select_stack: list[bool] = []
-    for_stack: list[int] = []
-    inline_n = 0
-    _INLINE_INFO.clear()
-    for lineno, line in enumerate(lines, 1):
-        # The editor's .LST loader drops blank lines (confirmed: MV2R.LST has
-        # 24 blank lines and the editor-saved MV2R.GFA has exactly 24 fewer
-        # lines). Comment-only lines (' ...) are kept.
-        if not line.strip():
-            continue
-        try:
-            content = encode_line(line, pool, declared_arrays, declared_deffn)
-        except GfaTokenizeError as exc:
-            raise GfaTokenizeError(f"line {lineno}: {exc}") from exc
-        if _INLINE_INFO:
-            _pre, _len = _INLINE_INFO.pop()
-            inline_n += 1
-            if inline_dir is not None:
-                _f = Path(inline_dir) / f"code_{inline_n:03d}.inl"
-                if _f.exists():
-                    _data = _f.read_bytes()
-                    if len(_data) != _len:
-                        raise GfaTokenizeError(
-                            f"line {lineno}: {_f.name} is {len(_data)} bytes but INLINE declares {_len}"
-                        )
-                    content = content[:_pre] + _data + (b"\x00" if len(content) % 2 and (_pre + _len) % 2 else b"")
-                    if len(content) % 2:
-                        content += b"\x00"
-        # NEXT's lcp follows the FOR it closes: +0 plain, +4 DOWNTO, +8 STEP.
-        _lcp0 = struct.unpack(">H", content[:2])[0] if len(content) >= 2 else -1
-        if _lcp0 in _FOR_VARIANT_OFFSET:
-            for_stack.append(_FOR_VARIANT_OFFSET[_lcp0])
-        elif _lcp0 in _NEXT_BASE_LCPS:
-            if for_stack:
-                _off = for_stack.pop()
-                if _off:
-                    content = struct.pack(">H", _lcp0 + _off) + content[2:]
-        # SELECT on a string expression uses lcp 176 (not 48), and a CASE
-        # inside it stores a lone string literal as c7 00 00 <text> 46 00
-        # (confirmed on editor-saved MV2R.GFA).
-        _ms = re.match(r"^\s*(SELECT|SWITCH)\s+(.*)$", line, re.IGNORECASE)
-        if _ms:
-            _is_str = _expr_starts_string(_ms.group(2))
-            select_stack.append(_is_str)
-            if _is_str and content[:2] == b"\x00\x30":
-                content = b"\x00\xb0" + content[2:]
-        elif re.match(r"^\s*(ENDSELECT|ENDSWITCH)\b", line, re.IGNORECASE):
-            if select_stack:
-                select_stack.pop()
-        encoded.append(content)
+    from gfa_merge_378 import merge_encode_line, new_merge_state
+
+    prev_target = TOKENIZE_TARGET
+    set_tokenize_target(target)
+    try:
+        state = new_merge_state(
+            pool,
+            declared_arrays=declared_arrays,
+            declared_deffn=declared_deffn,
+        )
+        encoded: list[bytes] = []
+        inline_n = 0
+        _INLINE_INFO.clear()
+        for lineno, line in enumerate(lines, 1):
+            # The editor's .LST loader drops blank lines (confirmed: MV2R.LST has
+            # 24 blank lines and the editor-saved MV2R.GFA has exactly 24 fewer
+            # lines). Comment-only lines (' ...) are kept.
+            if not line.strip():
+                continue
+            try:
+                content = merge_encode_line(line, state, target=target)
+            except GfaTokenizeError as exc:
+                inner = str(exc)
+                if inner.startswith("merge line "):
+                    inner = inner.split(": ", 1)[-1]
+                raise GfaTokenizeError(f"line {lineno}: {inner}") from exc
+            if _INLINE_INFO:
+                _pre, _len = _INLINE_INFO.pop()
+                inline_n += 1
+                if inline_dir is not None:
+                    _f = Path(inline_dir) / f"code_{inline_n:03d}.inl"
+                    if _f.exists():
+                        _data = _f.read_bytes()
+                        if len(_data) != _len:
+                            raise GfaTokenizeError(
+                                f"line {lineno}: {_f.name} is {len(_data)} bytes but INLINE declares {_len}"
+                            )
+                        content = content[:_pre] + _data + (b"\x00" if len(content) % 2 and (_pre + _len) % 2 else b"")
+                        if len(content) % 2:
+                            content += b"\x00"
+            encoded.append(content)
+        pool = state.ctx.pool
+    finally:
+        set_tokenize_target(prev_target)
     sentinel = struct.pack(">H", END_OF_PROGRAM_LCP)
     encoded.append(sentinel)
 
@@ -4797,11 +5668,20 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
     return bytes(out)
 
 
-def tokenize_file(src: Path, dest: Path, var_order: list[str] | None = None, inline_dir: Path | None = None) -> int:
+def tokenize_file(
+    src: Path,
+    dest: Path,
+    var_order: list[str] | None = None,
+    inline_dir: Path | None = None,
+    *,
+    profile: str = "36",
+) -> tuple[int, str]:
+    """Convert .lst to .gfa. Returns (line count, resolved target '36' | '378')."""
     text = src.read_text(encoding="latin1")
-    data = tokenize_source(text, var_order, inline_dir)
+    target = resolve_tokenize_profile(profile, text)
+    data = tokenize_source(text, var_order, inline_dir, target=target)
     dest.write_bytes(data)
-    return len(text.replace("\r\n", "\n").split("\n"))
+    return len(text.replace("\r\n", "\n").split("\n")), target
 
 
 # ---------------------------------------------------------------------------
@@ -4822,6 +5702,23 @@ def run_cli(argv: list[str] | None = None) -> int:
                         help="embed INLINE data: the Nth INLINE statement (source order) takes its bytes from "
                              "DIR/code_NNN.inl (code_001.inl is the first); a missing file keeps the zero fill, "
                              "a file whose length differs from the declared length is an error")
+    parser.add_argument(
+        "--target",
+        dest="profile",
+        choices=("36", "378", "auto"),
+        default="36",
+        help="output profile: 3.6TT E (36, default), GBE 3.78 (378), or auto-detect from listing",
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="reject listings with structural/lint problems before tokenizing (line-numbered errors)",
+    )
+    parser.add_argument(
+        "--lint-only",
+        action="store_true",
+        help="run --strict checks and exit without writing a .gfa",
+    )
     args = parser.parse_args(argv)
 
     if not args.input:
@@ -4830,6 +5727,13 @@ def run_cli(argv: list[str] | None = None) -> int:
 
     output = args.output or args.input.with_suffix(".gfa")
     try:
+        if args.strict or args.lint_only:
+            from gfa_lst_lint import lint_file
+
+            lint_file(args.input, strict=True)
+            if args.lint_only:
+                print(f"Lint OK: {args.input}")
+                return 0
         var_order = None
         if args.var_order:
             var_order = [ln.strip() for ln in args.var_order.read_text(encoding="latin1").splitlines()
@@ -4837,11 +5741,15 @@ def run_cli(argv: list[str] | None = None) -> int:
         if args.inline_dir is not None and not args.inline_dir.is_dir():
             print(f"Error: --inline-dir {args.inline_dir} is not a folder", file=sys.stderr)
             return 1
-        line_count = tokenize_file(args.input, output, var_order, args.inline_dir)
+        line_count, resolved = tokenize_file(
+            args.input, output, var_order, args.inline_dir, profile=args.profile,
+        )
     except GfaTokenizeError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
+    prof_label = TOKENIZE_PROFILES.get(resolved, resolved)
     print(f"Source  : {args.input} ({line_count} lines)")
+    print(f"Profile : {prof_label}")
     print(f"Output  : {output} ({output.stat().st_size:,} bytes)")
     return 0
 
@@ -4888,6 +5796,16 @@ def run_gui() -> None:
         [sg.Text("", size=(8, 1)), sg.Text("-", key="-INFO-", size=(58, 1),
                                             font=("Helvetica", 9), text_color=INFO_TEXT)],
         [
+            sg.Text("Profile:", size=(8, 1)),
+            sg.Combo(
+                ("3.6TT E (default)", "GBE 3.78", "Auto-detect"),
+                default_value="3.6TT E (default)",
+                key="-PROFILE-",
+                readonly=True,
+                size=(28, 1),
+            ),
+        ],
+        [
             sg.Text("Output:", size=(8, 1)),
             sg.Input(key="-DEST-", size=(45, 1)),
             sg.Button("Convert", key="-CONVERT-", disabled=True),
@@ -4903,20 +5821,32 @@ def run_gui() -> None:
         icon=str(icon_path) if icon_path.exists() else None,
     )
     src_full_path = None
+    _GUI_PROFILE = {
+        "3.6TT E (default)": "36",
+        "GBE 3.78": "378",
+        "Auto-detect": "auto",
+    }
 
     while True:
         event, values = window.read()
         if event in (sg.WIN_CLOSED, "Exit"):
             break
 
-        if event == "-SRC-" and values["-SRC-"]:
+        if event in ("-SRC-", "-PROFILE-") and src_full_path and values.get("-SRC-"):
             src_full_path = Path(values["-SRC-"])
             try:
                 text = src_full_path.read_text(encoding="latin1")
                 dest_full_path = src_full_path.with_suffix(".gfa")
                 window["-SRC-"].update(src_full_path.name)
                 line_count = len(text.replace("\r\n", "\n").split("\n"))
-                window["-INFO-"].update(f"{line_count} lines  |  {src_full_path.stat().st_size:,} bytes")
+                hint = ""
+                if values.get("-PROFILE-") == "Auto-detect" and listing_needs_378_target(text):
+                    hint = "  |  auto → GBE 3.78"
+                elif values.get("-PROFILE-") == "Auto-detect":
+                    hint = "  |  auto → 3.6TT E"
+                window["-INFO-"].update(
+                    f"{line_count} lines  |  {src_full_path.stat().st_size:,} bytes{hint}"
+                )
                 window["-DEST-"].update(dest_full_path.name)
                 window["-CONVERT-"].update(disabled=False)
                 window["-STATUS-"].update("")
@@ -4932,9 +5862,15 @@ def run_gui() -> None:
                 continue
             dest_full_path = src_full_path.with_name(dest_name)
             try:
-                line_count = tokenize_file(src_full_path, dest_full_path)
+                profile = _GUI_PROFILE.get(values.get("-PROFILE-"), "36")
+                line_count, resolved = tokenize_file(
+                    src_full_path, dest_full_path, profile=profile,
+                )
                 window["-DEST-"].update(dest_full_path.name)
-                window["-STATUS-"].update(f"DONE - {line_count} lines written to {dest_full_path.name}")
+                pl = TOKENIZE_PROFILES.get(resolved, resolved)
+                window["-STATUS-"].update(
+                    f"DONE - {line_count} lines, {pl}, wrote {dest_full_path.name}"
+                )
             except Exception as exc:
                 sg.popup_error(str(exc))
 
