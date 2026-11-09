@@ -1699,8 +1699,10 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                             )
                             and text[:pos].rstrip()[-1:] in ("", ",", "(")
                         )
+                        or (_CASE_MODE and (text[:pos].strip() == "" or text[:pos].rstrip().upper().endswith(" TO")))
                     )
-                    and text[peek[2]:end].lstrip()[:1] in (")", ",", "")
+                    and (text[peek[2]:end].lstrip()[:1] in (")", ",", "")
+                         or (_CASE_MODE and re.match(r"\s+TO\b", text[peek[2]:end], re.IGNORECASE)))
                 ):
                     # Integer-typed argument slot (MALLOC(-1), L:-1, W:-1):
                     # the editor stores the negative constant as a plain
@@ -3157,7 +3159,7 @@ def encode_line(
         push16(out, lcp)
         out += tokenize_expr(args_expr, 0, len(args_expr), pool)
         out.append(PFT_TEXT_TO_CODE[")="])
-        out += tokenize_expr(value_expr, 0, len(value_expr), pool, array_open=True)
+        out += _neg_plain_literal(value_expr, len(out)) or tokenize_expr(value_expr, 0, len(value_expr), pool, array_open=True)
         _append_comment(out, comment)
         return bytes(out)
 
@@ -4258,7 +4260,9 @@ def encode_line(
             # exactly one argument) rather than sniffing the argument's
             # own shape, since the 3-array form always has exactly two
             # commas and the scalar form always has none.
-            lcp = 1604
+            lcp = 1600 if rest.strip().endswith("()") else 1604
+        if lcp == 1572 and rest.strip():
+            lcp = 1576       # RUN with an argument
         push16(out, lcp)
         if lcp == 240 and not rest.strip():
             push16(out, 0)       # bare CLR/clr — editor's 00f0 0000 46
@@ -4299,7 +4303,9 @@ def encode_line(
                 # See PRINT_LCPS' own comment: each non-string-typed
                 # print item needs an extra invisible marker byte (pft
                 # 55) right before it.
-                for chunk in _split_print_items(rest):
+                _pitems = _split_print_items(rest)
+                for _pi, chunk in enumerate(_pitems):
+                    _pnext = _pitems[_pi + 1] if _pi + 1 < len(_pitems) else ""
                     if chunk in (",", ";"):
                         out += tokenize_expr(chunk, 0, len(chunk), pool)
                     elif chunk.strip():
@@ -4318,7 +4324,7 @@ def encode_line(
                         # 380.0, not a plain pft200/201 integer). Only
                         # applies inside PRINT/LPRINT USING -- ordinary
                         # PRINT items are untouched.
-                        out += tokenize_expr(chunk, 0, len(chunk), pool, seed_binary_arith_op=using_m is not None)
+                        out += (_neg_plain_literal(chunk, len(out)) if using_m is None and _pnext != ";" else None) or tokenize_expr(chunk, 0, len(chunk), pool, seed_binary_arith_op=using_m is not None or (_pnext == ";" and chunk.strip().isdigit()))
             elif lcp == 840:
                 # DIM -- see _encode_dim_list's own docstring for why
                 # this can't just go through the generic tokenize_expr
@@ -4728,7 +4734,8 @@ def encode_line(
                         out.append(PFT_TEXT_TO_CODE[","])
                     if _ti == len(_tparts) - 1 and _marker_last:
                         out.append(55)
-                    out += tokenize_expr(_tp, 0, len(_tp), pool)
+                    _neg = _neg_plain_literal(_tp, len(out))
+                    out += _neg or tokenize_expr(_tp, 0, len(_tp), pool)
             elif lcp == 1228 and rest.lstrip().startswith("("):
                 # OUT (chan),a,b,c -- parenthesis channel form keeps lcp 1228;
                 # the parenthesised channel is a packed float (BBS_CHAT.GFA).
