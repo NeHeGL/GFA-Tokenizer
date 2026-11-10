@@ -2888,7 +2888,7 @@ def encode_line(
     _LINE_OUT = out
     _CASE_MODE = re.match(r"^\s*CASE\b", body, re.IGNORECASE) is not None
 
-    if re.fullmatch(r"[A-Za-z][A-Za-z0-9_.]*[%$&|!#]?(\(.*\))?", body.strip()) and body.strip().lower().split("(")[0] not in _USER_PROC_NAMES:
+    if re.fullmatch(r"[A-Za-z][A-Za-z0-9_.]*[%$&|!#]?(\(.*\))?", body.strip()) and body.strip().lower().split("(")[0] not in _USER_PROC_NAMES and not pool.has(11, body.strip().split("(")[0]):
         # the editors split a leading statement keyword off a glued identifier:
         # 'colorize' -> COLOR ize, 'readstr' -> READ str (gen_bare_kw.py lists the keywords)
         import gfa_bare_kw as _gb
@@ -3455,6 +3455,16 @@ def encode_line(
     if m:
         push16(out, 552)
         out += tokenize_expr(m.group(1), 0, len(m.group(1)), pool)
+        _append_comment(out, comment)
+        return bytes(out)
+
+    # TRON name: the operand resolves to the PROCEDURE of that name when one is already in the pool
+    # (real save: `TRON d.tron` after `PROCEDURE d.tron` carries a procedure-name token, not a variable).
+    m = re.match(r"^TRON\s+([A-Za-z_][A-Za-z0-9_.]*)\s*$", body, re.IGNORECASE)
+    if m and pool.has(11, m.group(1)):
+        push16(out, 580)
+        out.append(224 + 11)
+        out.append(pool.get_or_add(11, m.group(1)) & 0xFF)
         _append_comment(out, comment)
         return bytes(out)
 
