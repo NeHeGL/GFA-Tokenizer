@@ -490,7 +490,7 @@ def double_to_gfa_float(value: float) -> bytes:
     # round-half-to-even) remains unconfirmed since no exact-tie
     # example has been found yet.
     _txt = getattr(value, "text", None)
-    if TOKENIZE_TARGET == "378" and _txt:
+    if _txt:  # both editors share the scanner (ed36 vs port: 404/404)
         # the 3.78 editor's own decimal scanner (gfa_float378), including its rounding quirks
         from gfa_float378 import decimal_to_float
         _r = decimal_to_float(_txt)
