@@ -292,6 +292,22 @@ def push16(buf: bytearray, val: int) -> None:
     buf += struct.pack(">H", val & 0xFFFF)
 
 
+def _on_menu_box_numeric(args_expr: str, out: bytearray, pool, idx: int) -> bool:
+    """ON MENU IBOX/OBOX n,x,y,w,h GOSUB lbl with five plain integers: four integer literals, then the
+    fifth as a packed float after its own comma, then the GOSUB trailer (ed36 + ed378 probes)."""
+    parts = [p.strip() for p in args_expr.split(",")]
+    if len(parts) != 5 or not all(re.fullmatch(r"-?\d+", p) for p in parts):
+        return False
+    head = ",".join(parts[:4])
+    out += tokenize_expr(head, 0, len(head), pool, base_off=len(out))
+    out.append(PFT_TEXT_TO_CODE[","])
+    out += tokenize_expr(parts[4], 0, len(parts[4]), pool, seed_binary_arith_op=True, base_off=len(out))
+    out.append(PFT_TEXT_TO_CODE["GOSUB"])
+    out.append(224 + 11)
+    out.append(idx & 0xFF)
+    return True
+
+
 def _378_on_menu_gosub_tail(out: bytearray, idx: int, *, expr_args: bool = False) -> None:
     """3.78 ON MENU IBOX/OBOX/... GOSUB target trailer (MENU_BOX.GFA oracle).
 
@@ -3475,13 +3491,16 @@ def encode_line(
     m = re.match(r"^ON\s+MENU\s+IBOX\s+(.+?)\s+GOSUB\s+([A-Za-z_][A-Za-z0-9_.]*)\s*$", body, re.IGNORECASE)
     if m:
         args_expr, target = m.group(1), m.group(2)
-        if TOKENIZE_TARGET == "378":
+        if True:
             _parts = [p.strip() for p in args_expr.split(",")]
             if len(_parts) == 5 and _parts[-1] == _parts[-2]:
                 args_expr = ",".join(_parts[:-1])
         idx = pool.get_or_add(11, target)
         push16(out, 952)
-        if TOKENIZE_TARGET == "378":
+        if _on_menu_box_numeric(args_expr, out, pool, idx):
+            _append_comment(out, comment)
+            return bytes(out)
+        if True:
             _expr_menu = bool(re.search(r"#", args_expr))
             _menu_expr = args_expr
             if _expr_menu:
@@ -3499,7 +3518,7 @@ def encode_line(
                 _ON_MENU_EXPR_378 = False
         else:
             out += tokenize_expr(args_expr, 0, len(args_expr), pool)
-        if TOKENIZE_TARGET == "378":
+        if True:
             _378_on_menu_gosub_tail(out, idx, expr_args=_expr_menu)
         else:
             out.append(PFT_TEXT_TO_CODE["GOSUB"])
@@ -3511,13 +3530,16 @@ def encode_line(
     m = re.match(r"^ON\s+MENU\s+OBOX\s+(.+?)\s+GOSUB\s+([A-Za-z_][A-Za-z0-9_.]*)\s*$", body, re.IGNORECASE)
     if m:
         args_expr, target = m.group(1), m.group(2)
-        if TOKENIZE_TARGET == "378":
+        if True:
             _parts = [p.strip() for p in args_expr.split(",")]
             if len(_parts) == 5 and _parts[-1] == _parts[-2]:
                 args_expr = ",".join(_parts[:-1])
         idx = pool.get_or_add(11, target)
         push16(out, 956)
-        if TOKENIZE_TARGET == "378":
+        if _on_menu_box_numeric(args_expr, out, pool, idx):
+            _append_comment(out, comment)
+            return bytes(out)
+        if True:
             _expr_menu = bool(re.search(r"#", args_expr))
             _STMT_ARGS_MODE = True
             _ON_MENU_ARGS_378 = True
@@ -3530,7 +3552,7 @@ def encode_line(
                 _ON_MENU_EXPR_378 = False
         else:
             out += tokenize_expr(args_expr, 0, len(args_expr), pool)
-        if TOKENIZE_TARGET == "378":
+        if True:
             _378_on_menu_gosub_tail(out, idx, expr_args=_expr_menu)
         else:
             out.append(PFT_TEXT_TO_CODE["GOSUB"])
