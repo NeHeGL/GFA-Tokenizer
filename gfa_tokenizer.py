@@ -345,6 +345,9 @@ class IdentPool:
         idx_map[key] = idx
         return idx
 
+    def has(self, type_: int, name: str) -> bool:
+        return name.lower() in self._index[type_]
+
     def to_bytes(self) -> tuple[bytes, list[int]]:
         """Returns (pool_bytes, per_group_byte_counts)."""
         out = bytearray()
@@ -1073,7 +1076,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
         if num is not None:
             value, is_float, newpos, base = num
             first_lit_op = False
-            if (TOKENIZE_TARGET == "378" and not is_float and not was_pending_unary_minus
+            if (not is_float and not was_pending_unary_minus
                     and text[:pos].rstrip()[-1:] in ("(", ",")
                     and _enclosing_float_ctx(text, pos)):
                 # literal directly inside a plain '(' group or a float-argument function
@@ -1395,7 +1398,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     out.append(_CALL_STRING_OPEN)      # the call's '(' is 9d
                     if cargs.strip():
                         _prev_cam = _CALL_ARG_MODE
-                        _CALL_ARG_MODE = TOKENIZE_TARGET == "378" or _CALL_ARG_MODE
+                        _CALL_ARG_MODE = True
                         try:
                             out += tokenize_expr(cargs, 0, len(cargs), pool, base_off=base_off + len(out))
                         finally:
@@ -1572,6 +1575,8 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 _sys = text[pos:kw[1]].upper()
                 if _sys not in ("CMDLINE$", "CURDIR$") or (_sys == "CMDLINE$" and TOKENIZE_TARGET != "378") or _MID_SUBSTR_ASSIGN or _EXEC_ARG_MODE:
                     kw = None
+                elif TOKENIZE_TARGET != "378" and pool.has(1, _sys[:-1]):
+                    kw = None          # 3.6: a program that already uses curdir$ as a variable keeps it one
             if sft is not None and not text[pos:sft[1]].endswith(("(", "{", ")")) and text[pos:sft[1]].upper() in _NEW378_SFT and sft[1] <= varref[3]:
                 sft = None
         kw_len = (kw[1] - pos) if kw is not None else -1
@@ -4811,7 +4816,7 @@ def encode_line(
                 out += tokenize_expr(lhs, 0, len(lhs), pool)
                 out.append(69)
                 out += tokenize_expr(rhs, 0, len(rhs), pool)
-            elif lcp == 596 or (lcp == 600 and TOKENIZE_TARGET == "378"):
+            elif lcp == 596 or lcp == 600:
                 _tparts = _split_top_level_commas(rest.strip())
                 _last = _tparts[-1].strip() if _tparts else ""
                 _vr = parse_var_ref(_last, 0)
@@ -4820,7 +4825,7 @@ def encode_line(
                     and _vr[0] in (2, 9)
                     and _vr[3] <= len(_last.lstrip())
                 )
-                if (not _marker_last and TOKENIZE_TARGET == "378" and len(_tparts) >= 3
+                if (not _marker_last and len(_tparts) >= 3
                         and _last and not _expr_starts_string(_last)):
                     _marker_last = True    # any numeric last argument (ed378 probe)
                 for _ti, _tp in enumerate(_tparts):
@@ -4908,6 +4913,9 @@ def encode_line(
                     out += tokenize_expr(rest, 0, len(rest), pool)
                 finally:
                     _ASSIGN_RHS_378 = False
+            elif lcp == 960 and re.match(r"^\s*-?\d+\s*$", rest):
+                _STMT_ARGS_MODE = False
+                out += tokenize_expr(rest.strip(), 0, len(rest.strip()), pool, seed_force_float_literal=True)
             elif lcp in (960, 964) and TOKENIZE_TARGET == "378":  # VOID / ~ trap (GBE)
                 _STMT_ARGS_MODE = True
                 _TRAP_STMT_LCP_378 = lcp
@@ -4941,7 +4949,7 @@ def encode_line(
                         out.append(0)
                     else:
                         out += tokenize_expr(ps, 0, len(ps), pool)
-            elif lcp == 1664 and TOKENIZE_TARGET == "378":
+            elif lcp == 1664:
                 # WRITE [#ch{,;}] items: every non-string item carries the invisible numeric
                 # marker (0x37), exactly like PRINT items (ed378 probes, XP50BNK3/landmine).
                 _witems = _split_print_items(rest.strip())
