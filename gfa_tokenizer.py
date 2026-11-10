@@ -2622,7 +2622,7 @@ def _try_bare_int_literal_array_value(rhs: str, *, simple_index: bool = False, p
         return None
     out = bytearray()
     v = int(m.group(1)) & 0xFFFFFFFF
-    if TOKENIZE_TARGET == "378" and pos is not None:
+    if pos is not None:
         # the 4-byte value must start on an even offset: pft 200 when the pft byte is at an
         # odd offset, else the odd code 201 plus a filler byte (ed378 probes)
         if pos % 2 == 0:
