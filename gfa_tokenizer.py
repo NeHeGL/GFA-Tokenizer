@@ -5970,6 +5970,14 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
     trailing_extra = sum(
         TRAILING_STORAGE_SIZE.get(i, 0) * group_entry_counts[i] for i in range(16)
     )
+    # Measured over ~200 real v4 saves: a name in the FUNCTION$ group owns no variable storage -- except a
+    # shadowed built-in (CHR$, MID$, UPPER$, DATE$ ...), which carries 6 bytes.  The 1-byte groups (! and |)
+    # are rounded up to an even size.
+    _builtin_names = {k.upper().rstrip("(").rstrip("$") for k in list(PFT_TEXT_TO_CODE) + list(SFT_TEXT_TO_CODE) if k.endswith("$") or k.endswith("$(")}
+    _declared_funcs = {m.group(1).upper() for m in re.finditer(
+        r"^\s*(?:>\s*)?FUNCTION\s+([A-Za-z_][A-Za-z0-9_.]*)\$", text, re.IGNORECASE | re.MULTILINE)}
+    trailing_extra -= 6 * sum(1 for n in pool.groups[15] if n.upper() not in _builtin_names or n.upper() in _declared_funcs)
+    trailing_extra += (group_entry_counts[3] + group_entry_counts[9]) % 2
     sep = [0] * 38
     running = 0
     for i in range(16):
