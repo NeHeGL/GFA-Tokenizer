@@ -5696,6 +5696,16 @@ def fixup_encoded_line(
     FOR/NEXT variant lives entirely in the FOR header lcp (ed36/ed378 both keep
     base NEXT lcps). STRING SELECT uses lcp 176 instead of 48.
     """
+    if len(content) >= 2:
+        # NEXT takes the STEP (+8) / DOWNTO (+4) variant of its matching FOR -- what the real
+        # editors write in ~75-90% of the saved files (tools/file_truth); base is the other ~25%.
+        _l = (content[0] << 8) | content[1]
+        if _l in _FOR_VARIANT_OFFSET:
+            for_stack.append(_l)
+        elif _l in _NEXT_BASE_LCPS and for_stack:
+            _off = _FOR_VARIANT_OFFSET.get(for_stack.pop(), 0)
+            if _off:
+                content = bytes(((_l + _off) >> 8, (_l + _off) & 255)) + content[2:]
     _ms = re.match(r"^\s*(SELECT|SWITCH)\s+(.*)$", line, re.IGNORECASE)
     if _ms:
         _is_str = _expr_starts_string(_ms.group(2))
