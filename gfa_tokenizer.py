@@ -4984,7 +4984,11 @@ def encode_line(
                     elif _wc.strip():
                         if not _expr_starts_string(_wc):
                             out.append(55)
-                        out += tokenize_expr(_wc, 0, len(_wc), pool)
+                        _wneg = _neg_plain_literal(_wc, len(out)) if not (_wi + 1 < len(_witems) and _witems[_wi + 1] in (";", "'")) else None
+                        if _wneg is not None:
+                            out += _wneg
+                        else:
+                            out += tokenize_expr(_wc, 0, len(_wc), pool)
             else:
                 _STMT_ARGS_MODE = True
                 try:
