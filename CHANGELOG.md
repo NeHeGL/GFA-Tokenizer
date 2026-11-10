@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Float literals: the editor's decimal scanner port is used for 3.6TT E as well (ed36 and the port agree on 404/404 random decimals); `file_truth` 35 -> 32 differing lines, `--ed36` slice 71 -> 56.
+- New `tools/ed378_detok.py` and `tools/detok_oracle.py`: the 3.78 editor's own token->text export compared with the GFA Detokenizer (0 differences outside two damaged files over 1,353 files).
+
 - Header: trailing-storage size now matches real saves (FUNCTION$ names carry no storage unless they shadow a built-in; 1-byte groups round up to even). New `tools/header_truth.py` (127 of 163 comparable real files have an identical header table).
 - `TRON name` uses the procedure-name token when the PROCEDURE exists; a bare name already in the procedure pool is not split into keyword + identifier; `MENU(-1)` is a plain integer; `WRITE` items with a negative literal are plain integers.
 
