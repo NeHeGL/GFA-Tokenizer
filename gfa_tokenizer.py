@@ -1696,7 +1696,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 star_addr = True
                 pos = newpos
                 continue
-            if (op_key == "+" and not just_saw_value and TOKENIZE_TARGET == "378" and not _VRC_COPY_378
+            if (op_key == "+" and not just_saw_value and not _VRC_COPY_378
                     and not re.search(r"[\w)}%&|!#$.]\s*$", text[:pos])):
                 out.append(29)        # unary plus (ed378: x#=+y# -> 1d e0 00)
                 force_float_literal = True     # '+5' operand is a float literal
@@ -4957,20 +4957,15 @@ def encode_line(
                 finally:
                     _STMT_ARGS_MODE = False
                     _TRAP_STMT_LCP_378 = 0
-            elif lcp == 1484 and TOKENIZE_TARGET == "378":
+            elif lcp == 1484:
                 parts = _split_top_level_commas(rest.strip())
                 out += tokenize_expr(parts[0], 0, len(parts[0]), pool)
                 for part in parts[1:]:
                     out.append(PFT_TEXT_TO_CODE[","])
                     ps = part.strip()
-                    vr = parse_var_ref(ps, 0)
-                    if vr and vr[3] == len(ps) and vr[0] == 0:
-                        pool.get_or_add(0, vr[1])
-                        out.append(0x37)
-                        out.append(224)
-                        out.append(0)
-                    else:
-                        out += tokenize_expr(ps, 0, len(ps), pool)
+                    if not _expr_starts_string(ps):
+                        out.append(0x37)          # numeric DRAW argument carries the marker byte
+                    out += tokenize_expr(ps, 0, len(ps), pool)
             elif lcp == 1664:
                 # WRITE [#ch{,;}] items: every non-string item carries the invisible numeric
                 # marker (0x37), exactly like PRINT items (ed378 probes, XP50BNK3/landmine).
@@ -5861,6 +5856,9 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
         _m = re.match(r"^\s*DIM\s+(.*)$", _l, re.IGNORECASE)
         if _m:
             _DECLARED_DIM_NAMES.update(x.lower() for x in re.findall(r"([A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?)\(", _m.group(1)))
+        _m = re.match(r"^\s*>?\s*(?:PROCEDURE|FUNCTION)\s+[A-Za-z0-9_][A-Za-z0-9_.$]*\s*\((.*)\)\s*$", _l.split("!")[0], re.IGNORECASE)
+        if _m:      # 'VAR replace$()' / 'a%()' array parameters shadow newer builtins too
+            _DECLARED_DIM_NAMES.update(x.lower() for x in re.findall(r"([A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?)\(\)", _m.group(1)))
     _USER_PROC_NAMES.update(m.group(1).lower() for m in (re.match(r"^\s*>?\s*(?:PROCEDURE|FUNCTION)\s+([A-Za-z0-9_][A-Za-z0-9_.]*)", l, re.IGNORECASE) for l in lines) if m)
     from gfa_merge_378 import merge_encode_line, new_merge_state
 
