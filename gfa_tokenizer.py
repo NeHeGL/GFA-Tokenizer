@@ -421,7 +421,7 @@ _FALLBACK_AS_ARRAY_NAMES = {"v_clsvwk"}   # FORM_ALERT( is the d0 9f function ca
 _STATEMENT_WORDS_AS_VARS = {"BUTTON", "MENU", "MESSAGE", "ERROR", "STOP", "BREAK", "CONT", "WITH", "USING",
                               "KILL", "BASE", "IBOX", "OBOX", "MOD", "DIV", "AND", "OR", "XOR", "EQV", "IMP"}
 # statement separators: only a variable when something that wants an operand precedes them
-_SEPARATOR_WORDS_AS_VARS = {"STEP", "TO", "DOWNTO", "THEN", "AS", "OFF"}
+_SEPARATOR_WORDS_AS_VARS = {"STEP", "TO", "DOWNTO", "THEN", "AS", "OFF", "OFFSET"}
 _AFTER_RANGE_WORD_RE = re.compile(r"(?:^|[^A-Za-z0-9_.$%&|!#])(?:STEP|TO|DOWNTO)$", re.IGNORECASE)
 
 
@@ -444,6 +444,14 @@ def _undeclared_bare_array_ref(nm, text: str, pos: int, end: int) -> bool:
         if k is not None and k[1] >= nm.end():
             return False
     return True
+
+
+def _numeric_first_arg(arg: str) -> bool:
+    """A plain number, or a bare (sigil-less) name that is not string-typed under the DEFxxx table."""
+    arg = arg.strip()
+    if re.fullmatch(r"-?\d+(?:\.\d+)?", arg):
+        return True
+    return bool(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*", arg)) and _bare_type(arg) not in STRING_VST_TYPES
 
 
 def _bare_arr_type(name: str) -> int:
@@ -793,7 +801,7 @@ _LIT_THEN_OP_RE = re.compile(r"\s*(?:[-+*/^=<>;\\]|(?:AND|OR|XOR|MOD|DIV|EQV|IMP
 _BRACE_FIRST = False   # tokenizing the address of a memory-write statement CARD{addr}=...
 _CASE_MODE = False   # encoding a CASE line: short string literals use the 4-byte form
 _NEG_INT_ARG_RE = re.compile(
-    r"(?:\bL:|\bW:|\bMALLOC\(|\b(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|~\s*(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|\b(?:KBSHIFT|MENU)\(|\bC:[A-Za-z_][A-Za-z0-9_.]*[%&|!#]?\(|\b(?:AND|OR|XOR|INP|FSFIRST|MUL|DIV)\((?:(?:[^()]|\((?:[^()]|\([^()]*\))*\))*,)?|\b(?:MKL|MKI|CHR|STR)\$\(|\b(?:LEFT|RIGHT|MID|STR)\$\((?:[^()]|\([^()]*\))*,\s*|\b(?:RELSEEK|SEEK)\s*#\s*\d+\s*,\s*|\b[A-Za-z]+_[A-Za-z0-9_]*\((?:[^()]*,)?)\s*$",
+    r"(?:\bL:|\bW:|\bMALLOC\(|\b(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|~\s*(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|\b(?:KBSHIFT|MENU|SYSCONF)\(|\bC:[A-Za-z_][A-Za-z0-9_.]*[%&|!#]?\(|\b(?:AND|OR|XOR|INP|FSFIRST|MUL|DIV)\((?:(?:[^()]|\((?:[^()]|\([^()]*\))*\))*,)?|\b(?:MKL|MKI|CHR|STR)\$\(|\b(?:LEFT|RIGHT|MID|STR)\$\((?:[^()]|\([^()]*\))*,\s*|\b(?:RELSEEK|SEEK)\s*#\s*\d+\s*,\s*|\b[A-Za-z]+_[A-Za-z0-9_]*\((?:[^()]*,)?)\s*$",
     re.IGNORECASE,
 )
 _STMT_ARGS_MODE = False   # tokenizing the argument list of a plain keyword statement
@@ -803,6 +811,7 @@ _ON_MENU_ARGS_378 = False  # ON MENU IBOX/OBOX arg list (idx 0 / 0x21 float pref
 _ON_MENU_EXPR_378 = False  # ON MENU args include float # expressions
 _PERSIST_FORCE_FLOAT = False  # seed_force_float_literal for whole expression
 _DECL_PARAMS_MODE = False  # tokenizing a PROCEDURE/FUNCTION parameter list
+_VARLIST_STMT = False       # READ / INPUT list: names are variable targets, so a DIM'd array beats a same-named function
 _DECL_NAMES_ONLY = False   # LOCAL list or PROCEDURE/FUNCTION formals: every name is a variable, never a keyword (time$, date$, timer)
 
 
@@ -1424,7 +1433,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 (nm.group(0).lower() in _CURRENT_DECLARED_ARRAYS and nm.group(0).lower() not in _BUILTIN_BARE_ARRAYS
                  and not _builtin_function_wins(nm.group(0), text, nm.end(), end))
                 or (nm.group(0).lower() in _FALLBACK_AS_ARRAY_NAMES and text[nm.end() : nm.end() + 2] != "()")
-                or _undeclared_bare_array_ref(nm, text, pos, end)
+                or (not was_c and _undeclared_bare_array_ref(nm, text, pos, end))
             )
         ):
             # The 8 VDI-pseudo-array names (CONTRL/INTIN/etc, added to
@@ -1665,12 +1674,16 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     kw = None          # 3.6: a program that already uses curdir$ as a variable keeps it one
             if sft is not None and not text[pos:sft[1]].endswith(("(", "{", ")")) and text[pos:sft[1]].upper() in _NEW378_SFT and sft[1] <= varref[3]:
                 sft = None
+        if (kw is not None and varref is not None and text[pos:kw[1]].upper() in ("MID$(", "LEFT$(", "RIGHT$(")
+                and _numeric_first_arg(_split_top_level_commas(text[kw[1]:end])[0].rstrip(") "))):
+            kw = None             # a number where the string belongs: the editors read mid$(3,10) as an element of a string array
         if _DECL_NAMES_ONLY and varref is not None and text[pos:pos + 3].upper() != "VAR":
             kw = None
             sft = None
             var_len = varref[3] - pos
         if (kw is not None and varref is not None and not just_saw_value and varref[3] == kw[1]
                 and (text[pos:kw[1]].upper() in _STATEMENT_WORDS_AS_VARS
+                     or (text[pos:kw[1]].upper() == "VAR" and not re.match(r"\s*[A-Za-z_]", text[kw[1]:end]))
                      or (text[pos:kw[1]].upper() in _SEPARATOR_WORDS_AS_VARS
                          and (text[:pos].rstrip()[-1:] in ("(", ",", "=", "+", "-", "*", "/", "^", "<", ">")
                               or _AFTER_RANGE_WORD_RE.search(text[:pos].rstrip())
@@ -2458,6 +2471,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # the file pool for merge/save).
                 idx = 0
             _v378_addr_index = TOKENIZE_TARGET == "378" and star_addr
+            _addr_prefixed = star_addr       # V:name$(i) is an address (a number), not a string
             last_was_string = type_ in STRING_VST_TYPES and not star_addr
             star_addr = False
             last_was_string_literal = False
@@ -2491,7 +2505,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # (c9 c8 for 0), not DIM's plain 0x00 -- ed378 on
                 # a%=ADD(V:freeimg_|(0),MUL(i&,14)) and LONG{…}=ADD(V:…).
                 zero_filler = not (_v378_addr_index and _ASSIGN_RHS_378)
-                rstack.append(type_ in STRING_VST_TYPES)
+                rstack.append(type_ in STRING_VST_TYPES and not _addr_prefixed)
                 pstack.append(None)
                 arr_levels.append(len(pstack))
             continue
@@ -2950,7 +2964,8 @@ def encode_line(
     global _CURRENT_DECLARED_ARRAYS, _CURRENT_DECLARED_DEFFN
     _CURRENT_DECLARED_ARRAYS = frozenset(declared_arrays)
     _CURRENT_DECLARED_DEFFN = frozenset(declared_deffn)
-    global _DECL_NAMES_ONLY
+    global _DECL_NAMES_ONLY, _VARLIST_STMT
+    _VARLIST_STMT = bool(re.match(r"\s*(?:READ|INPUT|LINE\s+INPUT)[ 	]", text, re.IGNORECASE))
     _DECL_NAMES_ONLY = bool(re.match(r"\s*LOCAL[ 	]", text, re.IGNORECASE))
     if not _DEF_PRESCANNED:
         _apply_def_directive(text)
@@ -3957,7 +3972,7 @@ def encode_line(
     m = re.match(
         r"^(INC|DEC)\s+([A-Za-z_][A-Za-z0-9_.]*)\((.*?)\)\s*$", body, re.IGNORECASE,
     )
-    if m and m.group(2).lower() in declared_arrays:
+    if m:     # INC/DEC name(...) can only be an array element
         kw, name, index_expr = m.group(1).upper(), m.group(2), m.group(3)
         lcp = (ARRAY_INC_LCP if kw == "INC" else ARRAY_DEC_LCP)[_bare_arr_type(name)]
         idx = pool.get_or_add(_bare_arr_type(name), name)
@@ -4013,7 +4028,7 @@ def encode_line(
     m = re.match(
         r"^(ADD|SUB|MUL|DIV)\s+([A-Za-z_][A-Za-z0-9_.]*)\((.*?)\)\s*,\s*(.*)$", body, re.IGNORECASE,
     )
-    if m and m.group(2).lower() in declared_arrays:
+    if m:     # ADD/SUB/MUL/DIV name(...),v can only be an array element, DIM'd or not
         kw, name, index_expr, value_expr = m.groups()
         kw = kw.upper()
         lcp = ARRAY_ARITH_LCP.get(kw, {})[_bare_arr_type(name)]
@@ -4023,7 +4038,7 @@ def encode_line(
         out += tokenize_expr(index_expr, 0, len(index_expr), pool, array_open=True)
         out.append(PFT_TEXT_TO_CODE[")"])
         out.append(PFT_TEXT_TO_CODE[","])
-        out += tokenize_expr(value_expr, 0, len(value_expr), pool)
+        out += tokenize_expr(value_expr, 0, len(value_expr), pool, seed_force_float_literal=_bare_arr_type(name) in (4, 7))
         _append_comment(out, comment)
         return bytes(out)
 
@@ -4527,6 +4542,10 @@ def encode_line(
                         # 380.0, not a plain pft200/201 integer). Only
                         # applies inside PRINT/LPRINT USING -- ordinary
                         # PRINT items are untouched.
+                        if using_m is not None and re.fullmatch(r"\s*-?\d+\s*", chunk):
+                            # a bare integer item after USING is a plain integer literal (odd+zero-filler form on an even offset), never the packed float
+                            out += _neg_plain_literal(chunk, len(out)) or tokenize_expr(chunk, 0, len(chunk), pool, array_open=True, base_off=len(out))
+                            continue
                         out += (_neg_plain_literal(chunk, len(out)) if using_m is None and _pnext not in (";", "'") else None) or tokenize_expr(chunk, 0, len(chunk), pool, seed_binary_arith_op=using_m is not None or (_pnext in (";", "'") and chunk.strip().isdigit()))
             elif lcp == 840:
                 # DIM -- see _encode_dim_list's own docstring for why
@@ -5731,6 +5750,8 @@ def _builtin_function_wins(name: str, text: str, open_idx: int, end: int) -> boo
     key = name.upper() + "("
     if key not in SFT_TEXT_TO_CODE and key not in PFT_TEXT_TO_CODE:
         return False
+    if key in PFT_TEXT_TO_CODE and not _VARLIST_STMT:       # one-byte functions (LOG(, ABS( ...) always beat a same-named array; two-byte SFT ones only by argument count (3.6TT and 3.78 editors)
+        return True
     return _call_arg_count(text, open_idx, end) != _ARRAY_DIMS.get(name.lower(), 1)
 
 
