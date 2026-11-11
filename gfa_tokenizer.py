@@ -418,10 +418,10 @@ _FALLBACK_AS_ARRAY_NAMES = {"v_clsvwk"}   # FORM_ALERT( is the d0 9f function ca
 
 # DEFINT/DEFFLT/DEFSTR/DEFBIT/DEFBYT/DEFWRD "a-z": the editor types every bare name by its first letter from this table,
 # which changes as the listing's DEFxxx lines are entered (tokenize_source resets it, encode_line applies each directive).
-_STATEMENT_WORDS_AS_VARS = {"BUTTON", "MENU", "MESSAGE", "OFFSET", "ERROR", "STOP", "BREAK", "CONT", "OFF", "WITH", "USING",
+_STATEMENT_WORDS_AS_VARS = {"BUTTON", "MENU", "MESSAGE", "ERROR", "STOP", "BREAK", "CONT", "WITH", "USING",
                               "KILL", "BASE", "IBOX", "OBOX", "MOD", "DIV", "AND", "OR", "XOR", "EQV", "IMP"}
 # statement separators: only a variable when something that wants an operand precedes them
-_SEPARATOR_WORDS_AS_VARS = {"STEP", "TO", "DOWNTO", "THEN", "AS"}
+_SEPARATOR_WORDS_AS_VARS = {"STEP", "TO", "DOWNTO", "THEN", "AS", "OFF"}
 _AFTER_RANGE_WORD_RE = re.compile(r"(?:^|[^A-Za-z0-9_.$%&|!#])(?:STEP|TO|DOWNTO)$", re.IGNORECASE)
 
 
@@ -1652,7 +1652,10 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                      or (text[pos:kw[1]].upper() in _SEPARATOR_WORDS_AS_VARS
                          and (text[:pos].rstrip()[-1:] in ("(", ",", "=", "+", "-", "*", "/", "^", "<", ">")
                               or _AFTER_RANGE_WORD_RE.search(text[:pos].rstrip())
-                              or (text[pos:kw[1]].upper() == "STEP" and text[kw[1]:end].strip() == ""))))):
+                              or (text[pos:kw[1]].upper() == "STEP" and text[kw[1]:end].strip() == "")
+                              or re.match(r"\s*[*/^)]", text[kw[1]:end])
+                              or (text[pos:kw[1]].upper() == "OFF" and re.match(r"\s*[<>=+\-,]", text[kw[1]:end]))
+                              or (text[pos:kw[1]].upper() == "OFF" and text[kw[1]:end].strip() == "" and pool.has(_bare_type("off"), "off")))))):
             kw = None             # statement-only word where an operand is expected is an ordinary variable (3.6TT editor: IF button<>FALSE)
         kw_len = (kw[1] - pos) if kw is not None else -1
         sft_len = (sft[1] - pos) if sft is not None else -1
@@ -5738,6 +5741,9 @@ def _call_arg_count(text: str, open_idx: int, end: int) -> int:
     return count
 
 
+_PROC_PARAMS_RE = re.compile(r"^\s*(?:>\s*)?(?:PROCEDURE|FUNCTION)\s+[A-Za-z_][A-Za-z0-9_.]*[$%&|!#]?\s*\((.*)\)\s*(?:'.*|!.*)?$", re.IGNORECASE)
+
+
 def _scan_declared_bare_arrays(lines: list[str]) -> set[str]:
     """Whole-file pre-scan for DIM'd array names with no explicit type
     suffix -- used to gate bare array-element assignment recognition (see
@@ -5763,6 +5769,13 @@ def _scan_declared_bare_arrays(lines: list[str]) -> set[str]:
     declared: set[str] = set(_BUILTIN_BARE_ARRAYS)
     _ARRAY_DIMS.clear()
     for line in lines:
+        pm = _PROC_PARAMS_RE.match(line)
+        if pm:
+            # 'VAR a(),b()' / 'a()' formals declare bare array parameters
+            for pe in _split_top_level_commas(pm.group(1)):
+                bm = re.match(r"^(?:VAR\s+)?([A-Za-z_][A-Za-z0-9_.]*)\(\)$", pe.strip(), re.IGNORECASE)
+                if bm:
+                    declared.add(bm.group(1).lower())
         m = _DIM_LINE_RE.match(line)
         if not m:
             continue
