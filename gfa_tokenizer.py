@@ -486,6 +486,18 @@ def _implicit_channel(body: str) -> str:
     return body
 
 
+_NEVER_OPERAND_WORDS = {"STEP", "AS", "IF", "GOTO", "GOSUB", "INPUT", "NEXT", "THEN", "TO", "DOWNTO", "FN", "NOT"}
+
+
+def _rest_ends_operand(word: str, rest: str) -> bool:
+    """A statement/operator word standing where an operand is expected is an ordinary variable when nothing follows that could continue
+    its grammar (x=TO, x=GOSUB+1, x=NOT=1): the real editors fall through to the variable parser. NOT may be followed by a sign."""
+    r = rest.lstrip()
+    if not r:
+        return True
+    return r[0] in ("*/^<>=),;:" if word == "NOT" else "+-*/^<>=),;:")
+
+
 def _bare_arr_type(name: str) -> int:
     return _ARR_OF_SCALAR.get(_bare_type(name), 4)
 
@@ -1735,12 +1747,12 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             var_len = varref[3] - pos
         if (kw is not None and varref is not None and (not just_saw_value or text[:pos].rstrip()[-1:] == "(") and varref[3] == kw[1]
                 and (text[pos:kw[1]].upper() in _STATEMENT_WORDS_AS_VARS
+                     or (text[pos:kw[1]].upper() in _NEVER_OPERAND_WORDS and _rest_ends_operand(text[pos:kw[1]].upper(), text[kw[1]:end]))
                      or (text[pos:kw[1]].upper() == "VAR" and (not re.match(r"\s*[A-Za-z_]", text[kw[1]:end])
                                                               or re.match(r"\s*(?:AND|OR|XOR|MOD|DIV|EQV|IMP)(?![A-Za-z0-9_])", text[kw[1]:end], re.IGNORECASE)))
                      or (text[pos:kw[1]].upper() in _SEPARATOR_WORDS_AS_VARS
                          and (text[:pos].rstrip()[-1:] in ("(", ",", "=", "+", "-", "*", "/", "^", "<", ">", ";")
                               or _AFTER_RANGE_WORD_RE.search(text[:pos].rstrip())
-                              or (text[pos:kw[1]].upper() in ("STEP", "AS", "IF") and text[kw[1]:end].strip() == "")
                               or re.match(r"\s*[*/^)]", text[kw[1]:end])
                               or (text[pos:kw[1]].upper() in ("OFF", "AS", "OFFSET", "IF") and re.match(r"\s*[<>=+\-*/^),]", text[kw[1]:end]))
                               or (text[pos:kw[1]].upper() == "OFF" and text[kw[1]:end].strip() == "" and pool.has(_bare_type("off"), "off")))))):
@@ -4638,6 +4650,8 @@ def encode_line(
                             out += _neg_plain_literal(chunk, len(out)) or tokenize_expr(chunk, 0, len(chunk), pool, array_open=True, base_off=len(out))
                             continue
                         out += (_neg_plain_literal(chunk, len(out)) if using_m is None and _pnext not in (";", "'") else None) or tokenize_expr(chunk, 0, len(chunk), pool, seed_binary_arith_op=using_m is not None or (_pnext in (";", "'") and chunk.strip().isdigit()))
+            elif lcp == 420 and rest.strip().upper() == "NEXT":
+                out.append(PFT_TEXT_TO_CODE["NEXT"])      # RESUME NEXT: the keyword is the statement's own argument
             elif lcp in (12, 16, 32, 64, 172, 196, 200, 204, 208) and (re.fullmatch(r"-?\d+(?:\.\d+)?", rest.strip()) or _RADIX_LIT_RE.match(rest)):
                 # a bare number as a condition is stored as a packed float (IF 1, WHILE 1, UNTIL 1, ...; both editors)
                 out += tokenize_expr(rest.strip(), 0, len(rest.strip()), pool, seed_force_float_literal=True)
@@ -4956,7 +4970,7 @@ def encode_line(
                             _VRC_COPY_378 = _prev_vrc
                             _VRC_COPY_AFTER_TO = _prev_after
                             _STMT_ARGS_MODE = False
-                        out += tokenize_expr(to_kw, 0, len(to_kw), pool)
+                        out.append(PFT_TEXT_TO_CODE["TO"])        # the keyword itself, not an expression to parse
                         _tail_parts = _split_top_level_commas(tail)
                         _VRC_COPY_378 = True
                         _VRC_COPY_AFTER_TO = True
@@ -4996,7 +5010,7 @@ def encode_line(
                             _STMT_ARGS_MODE = False
                     else:
                         out += tokenize_expr(prefix, 0, len(prefix), pool)
-                        out += tokenize_expr(to_kw, 0, len(to_kw), pool)
+                        out.append(PFT_TEXT_TO_CODE["TO"])        # the keyword itself, not an expression to parse
                         tail_parts = _split_top_level_commas(tail)
                         dest_expr = tail_parts[0]
                         coords = ",".join(tail_parts[1:])
