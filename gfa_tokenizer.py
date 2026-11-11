@@ -458,7 +458,13 @@ def _numeric_first_arg(arg: str) -> bool:
     arg = arg.strip()
     if re.fullmatch(r"-?\d+(?:\.\d+)?", arg):
         return True
-    return bool(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*", arg)) and _bare_type(arg) not in STRING_VST_TYPES
+    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*", arg):
+        return _bare_type(arg) not in STRING_VST_TYPES
+    fm = re.match(r"([A-Za-z_][A-Za-z0-9_.]*)\(", arg)
+    if fm and fm.group(1).upper() != "FN":
+        key = fm.group(1).upper() + "("
+        return (key in PFT_TEXT_TO_CODE or key in SFT_TEXT_TO_CODE) and not key.endswith("$(")      # a numeric built-in function call
+    return False
 
 
 def _bare_arr_type(name: str) -> int:
