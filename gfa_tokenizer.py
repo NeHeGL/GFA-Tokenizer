@@ -421,7 +421,7 @@ _FALLBACK_AS_ARRAY_NAMES = {"v_clsvwk"}   # FORM_ALERT( is the d0 9f function ca
 _STATEMENT_WORDS_AS_VARS = {"BUTTON", "MENU", "MESSAGE", "ERROR", "STOP", "BREAK", "CONT", "WITH", "USING",
                               "KILL", "BASE", "IBOX", "OBOX", "MOD", "DIV", "AND", "OR", "XOR", "EQV", "IMP"}
 # statement separators: only a variable when something that wants an operand precedes them
-_SEPARATOR_WORDS_AS_VARS = {"STEP", "TO", "DOWNTO", "THEN", "AS", "OFF", "OFFSET"}
+_SEPARATOR_WORDS_AS_VARS = {"STEP", "TO", "DOWNTO", "THEN", "AS", "OFF", "OFFSET", "IF"}
 _AFTER_RANGE_WORD_RE = re.compile(r"(?:^|[^A-Za-z0-9_.$%&|!#])(?:STEP|TO|DOWNTO)$", re.IGNORECASE)
 
 
@@ -805,7 +805,7 @@ _LIT_THEN_OP_RE = re.compile(r"\s*(?:[-+*/^=<>;\\]|(?:AND|OR|XOR|MOD|DIV|EQV|IMP
 _BRACE_FIRST = False   # tokenizing the address of a memory-write statement CARD{addr}=...
 _CASE_MODE = False   # encoding a CASE line: short string literals use the 4-byte form
 _NEG_INT_ARG_RE = re.compile(
-    r"(?:\bL:|\bW:|\bMALLOC\(|\b(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|~\s*(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|\b(?:KBSHIFT|MENU|SYSCONF)\(|\bC:[A-Za-z_][A-Za-z0-9_.]*[%&|!#]?\(|\b(?:AND|OR|XOR|INP|FSFIRST|MUL|DIV)\((?:(?:[^()]|\((?:[^()]|\([^()]*\))*\))*,)?|\b(?:MKL|MKI|CHR|STR)\$\(|\b(?:LEFT|RIGHT|MID|STR)\$\((?:[^()]|\([^()]*\))*,\s*|\b(?:RELSEEK|SEEK)\s*#\s*\d+\s*,\s*|\b[A-Za-z]+_[A-Za-z0-9_]*\((?:(?:[^()]|\([^()]*\))*,)?)\s*$",
+    r"(?:\bL:|\bW:|\bMALLOC\(|\b(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|~\s*(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|\b(?:KBSHIFT|MENU|SYSCONF|MXALLOC)\(|\bC:[A-Za-z_][A-Za-z0-9_.]*[%&|!#]?\(|\b(?:AND|OR|XOR|INP|FSFIRST|MUL|DIV)\((?:(?:[^()]|\((?:[^()]|\([^()]*\))*\))*,)?|\b(?:MKL|MKI|CHR|STR)\$\(|\b(?:LEFT|RIGHT|MID|STR)\$\((?:[^()]|\([^()]*\))*,\s*|\b(?:RELSEEK|SEEK)\s*#\s*\d+\s*,\s*|\b[A-Za-z]+_[A-Za-z0-9_]*\((?:(?:[^()]|\([^()]*\))*,)?)\s*$",
     re.IGNORECASE,
 )
 _STMT_ARGS_MODE = False   # tokenizing the argument list of a plain keyword statement
@@ -1226,7 +1226,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # all store b8 in real editor-saved files, never a packed
                 # float (2,929/2,929 RETURN 0 lines; thousands of IF a=0).
                 out.append(184)
-            elif was_binary_arith_op and base in (16, 8, 2) and not is_float and (first_lit_op or text[:pos].rstrip()[-1:] not in (',', '(', '')):
+            elif (was_binary_arith_op or was_force_float_literal) and base in (16, 8, 2) and not is_float and (first_lit_op or was_force_float_literal or text[:pos].rstrip()[-1:] not in (',', '(', '')):
                 # Hex/octal/binary literal right after a binary operator or
                 # comparison: packed float with the base's own opcode pair
                 # (hex 219 even offset + marker / 220 odd offset, octal
@@ -1702,14 +1702,14 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             kw = None
             sft = None
             var_len = varref[3] - pos
-        if (kw is not None and varref is not None and not just_saw_value and varref[3] == kw[1]
+        if (kw is not None and varref is not None and (not just_saw_value or text[:pos].rstrip()[-1:] == "(") and varref[3] == kw[1]
                 and (text[pos:kw[1]].upper() in _STATEMENT_WORDS_AS_VARS
                      or (text[pos:kw[1]].upper() == "VAR" and (not re.match(r"\s*[A-Za-z_]", text[kw[1]:end])
                                                               or re.match(r"\s*(?:AND|OR|XOR|MOD|DIV|EQV|IMP)(?![A-Za-z0-9_])", text[kw[1]:end], re.IGNORECASE)))
                      or (text[pos:kw[1]].upper() in _SEPARATOR_WORDS_AS_VARS
                          and (text[:pos].rstrip()[-1:] in ("(", ",", "=", "+", "-", "*", "/", "^", "<", ">", ";")
                               or _AFTER_RANGE_WORD_RE.search(text[:pos].rstrip())
-                              or (text[pos:kw[1]].upper() in ("STEP", "AS") and text[kw[1]:end].strip() == "")
+                              or (text[pos:kw[1]].upper() in ("STEP", "AS", "IF") and text[kw[1]:end].strip() == "")
                               or re.match(r"\s*[*/^)]", text[kw[1]:end])
                               or (text[pos:kw[1]].upper() in ("OFF", "AS", "OFFSET") and re.match(r"\s*[<>=+\-*/^),]", text[kw[1]:end]))
                               or (text[pos:kw[1]].upper() == "OFF" and text[kw[1]:end].strip() == "" and pool.has(_bare_type("off"), "off")))))):
@@ -3634,7 +3634,15 @@ def encode_line(
         args_expr, target = m.group(1), m.group(2)
         idx = pool.get_or_add(11, target)
         push16(out, 544)
-        out += tokenize_expr(args_expr, 0, len(args_expr), pool)
+        _bp = _split_top_level_commas(args_expr)
+        if len(_bp) >= 2 and re.fullmatch(r"-?\d+", _bp[-1].strip()):
+            # the last numeric argument is a packed float, as in the IBOX/OBOX forms
+            _bh = ",".join(_bp[:-1])
+            out += tokenize_expr(_bh, 0, len(_bh), pool, base_off=len(out))
+            out.append(PFT_TEXT_TO_CODE[","])
+            out += tokenize_expr(_bp[-1].strip(), 0, len(_bp[-1].strip()), pool, seed_binary_arith_op=True, base_off=len(out))
+        else:
+            out += tokenize_expr(args_expr, 0, len(args_expr), pool)
         out.append(PFT_TEXT_TO_CODE["GOSUB"])
         out.append(224 + 11)
         out.append(idx & 0xFF)
@@ -4454,6 +4462,10 @@ def encode_line(
             lcp = 1484     # DRAW "turtle commands"
         if lcp in (1248, 1116) and _expr_starts_string(rest.lstrip()):
             lcp += 4       # CHDRIVE / DEFMOUSE with a string argument have their own lcp (ed36 + ed378)
+        if lcp in (1696, 1704, 1776):
+            _mp = _split_top_level_commas(rest.strip())
+            if len(_mp) == 2 and not _mp[1].strip().endswith("()"):
+                lcp += 12 if lcp == 1776 else 4      # MAT ADD/SUB/MUL a(),n with a scalar operand
         if lcp == 1200 and len(_split_top_level_commas(rest.strip())) == 3:
             lcp = 1204     # FILL x,y,color
         if lcp == 1140:
@@ -4656,6 +4668,11 @@ def encode_line(
                     if i > 0:
                         out.append(PFT_TEXT_TO_CODE[","])
                     out += tokenize_expr(part, 0, len(part), pool, array_open=(i == len(parts) - 1))
+            elif lcp in (1700, 1708, 1788):
+                _mp = _split_top_level_commas(rest)
+                out += tokenize_expr(_mp[0], 0, len(_mp[0]), pool)
+                out.append(PFT_TEXT_TO_CODE[","])
+                out += tokenize_expr(_mp[1], 0, len(_mp[1]), pool, seed_force_float_literal=True)
             elif lcp in (368, 1588):
                 # ARECT/ARRAYFILL: same "last argument gets special
                 # treatment" idea as the BSAVE family above (array_open
