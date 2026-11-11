@@ -277,6 +277,7 @@ for _k, _v in _NEW378_SFT.items():
 
 # 378 bare expression constants: single-byte token + 0x21 trailer (ed378 oracle).
 PFT_TEXT_TO_CODE.setdefault("NULL", 183)
+_NEW378_PFT.setdefault("NULL", 183)       # 3.78-only: the 3.6TT E editor reads NULL as a plain variable
 _378_CONST_TRAILER: dict[str, int] = {"NULL": 0xB7}
 
 # Variable-suffix text -> type index (reverse of GFAVST; several types share
@@ -486,7 +487,7 @@ def _implicit_channel(body: str) -> str:
     return body
 
 
-_NEVER_OPERAND_WORDS = {"STEP", "AS", "IF", "GOTO", "GOSUB", "INPUT", "NEXT", "THEN", "TO", "DOWNTO", "FN", "NOT"}
+_NEVER_OPERAND_WORDS = {"STEP", "AS", "IF", "GOTO", "GOSUB", "INPUT", "NEXT", "THEN", "TO", "DOWNTO", "FN", "NOT", "OFF", "OFFSET"}
 
 
 def _rest_ends_operand(word: str, rest: str) -> bool:
@@ -496,6 +497,21 @@ def _rest_ends_operand(word: str, rest: str) -> bool:
     if not r:
         return True
     return r[0] in ("*/^<>=),;:" if word == "NOT" else "+-*/^<>=),;:")
+
+
+_NEG_PLAIN_FN_RES: dict = {}
+
+
+def _neg_plain_fn_re():
+    """Regex for 'NAME(' just before a minus, for the integer-argument functions the editor of the current target stores a negative
+    literal for as a plain integer (gfa_dialect_data.json neg_plain_*, produced by tools/build_dialect_data.py from the editors)."""
+    key = "378" if TOKENIZE_TARGET == "378" else "36"
+    rx = _NEG_PLAIN_FN_RES.get(key)
+    if rx is None:
+        names = _load_dialect_data().get("neg_plain_" + key, [])
+        rx = re.compile(r"(?<![A-Za-z0-9_.$%&|!#@])(?:" + "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True)) + r")\s*$", re.IGNORECASE) if names else re.compile(r"(?!)")
+        _NEG_PLAIN_FN_RES[key] = rx
+    return rx
 
 
 def _bare_arr_type(name: str) -> int:
@@ -866,6 +882,18 @@ _DECL_NAMES_ONLY = False   # LOCAL list or PROCEDURE/FUNCTION formals: every nam
 _FLOAT_ARG_FUNCS = frozenset("ABS SGN INT FIX FRAC SQR SIN COS TAN ATN EXP LOG LOG10 ROUND TRUNC RANDOM MAX MIN EXEC".split())
 
 
+_FLOAT_FN_SETS: dict = {}
+
+
+def _float_arg_funcs():
+    """Hand list plus the functions the current target's editor stores a literal argument of as a packed float (generated data)."""
+    key = "378" if TOKENIZE_TARGET == "378" else "36"
+    f = _FLOAT_FN_SETS.get(key)
+    if f is None:
+        f = _FLOAT_FN_SETS[key] = _FLOAT_ARG_FUNCS | frozenset(n.upper() for n in _load_dialect_data().get("float_arg_" + key, []))
+    return f
+
+
 def _innermost_paren_name(text: str, pos: int):
     """Name before the innermost unclosed '(' ahead of pos: None = no open paren, '' = plain group."""
     depth = 0
@@ -931,7 +959,7 @@ def _enclosing_float_ctx(text: str, pos: int) -> bool:
                     k = text[:i].rstrip()
                     # plain group, but not an argument-less call or array subscript
                     return True
-                return name in _FLOAT_ARG_FUNCS and (text[pos - 1:pos] == "(" or text[:pos].rstrip()[-1:] == "(" or name in ("MAX", "MIN"))
+                return name in _float_arg_funcs() and (text[pos - 1:pos] == "(" or text[:pos].rstrip()[-1:] == "(" or name in ("MAX", "MIN"))
             depth -= 1
         i -= 1
     return False
@@ -1730,11 +1758,14 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # vs the 3.78 editor on 'LEN(cmdline$)'. Substring assignment
                 # 'MID$(cmdline$,...)' uses the user string variable instead.
                 _sys = text[pos:kw[1]].upper()
-                if _sys not in ("CMDLINE$", "CURDIR$") or (_sys == "CMDLINE$" and TOKENIZE_TARGET != "378") or _MID_SUBSTR_ASSIGN or _EXEC_ARG_MODE:
+                if TOKENIZE_TARGET == "378" and _sys not in ("CMDLINE$", "CURDIR$"):
+                    if pool.has(varref[0], varref[1]):
+                        kw = None          # 3.78: a 3.78-only constant (NULL, GURU ...) is a variable only when the name table already holds that variable
+                elif _sys not in ("CMDLINE$", "CURDIR$") or (_sys == "CMDLINE$" and TOKENIZE_TARGET != "378") or _MID_SUBSTR_ASSIGN or _EXEC_ARG_MODE:
                     kw = None
                 elif TOKENIZE_TARGET != "378" and pool.has(1, _sys[:-1]):
                     kw = None          # 3.6: a program that already uses curdir$ as a variable keeps it one
-            if sft is not None and not text[pos:sft[1]].endswith(("(", "{", ")")) and text[pos:sft[1]].upper() in _NEW378_SFT and sft[1] <= varref[3]:
+            if sft is not None and not text[pos:sft[1]].endswith(("(", "{", ")")) and text[pos:sft[1]].upper() in _NEW378_SFT and sft[1] <= varref[3] and (TOKENIZE_TARGET != "378" or pool.has(varref[0], varref[1])):
                 sft = None
         if kw is not None and varref is not None and text[pos:kw[1]].upper() in ("TAB(", "SPC(", "AT(") and not (_PRINT_STMT and paren_depth == 0):
             kw = None
@@ -1913,8 +1944,9 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     and peek[0] <= 2147483647
                     and (
                         _NEG_INT_ARG_RE.search(text, 0, pos)
+                        or _neg_plain_fn_re().search(text, 0, pos)
                         or (_FORCE_NEG_INT and text[:pos].rstrip()[-1:] in ("", ","))
-                        or (TOKENIZE_TARGET == "378" and text[:pos].rstrip()[-1:] in ("(", ",") and _in_array_subscript(text, pos))
+                        or (text[:pos].rstrip()[-1:] in ("(", ",") and _in_array_subscript(text, pos))
                         or (
                             (_CALL_ARG_MODE or _STMT_ARGS_MODE)
                             and (
@@ -2115,11 +2147,8 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     and _const_key == "NULL"
                 ):
                     out.append(0xB7)
-                    if _VRC_COPY_378:
-                        if not _VRC_COPY_LAST:
-                            out.append(0x21)
-                    else:
-                        out.append(0x21)
+                    if _VRC_COPY_378 and not _VRC_COPY_LAST:
+                        out.append(0x21)         # VRC_COPY lists omit the commas: the atom carries the 0x21; elsewhere NULL is just b7
                 elif (
                     TOKENIZE_TARGET == "378"
                     and _CALL_ARG_MODE
@@ -4650,6 +4679,8 @@ def encode_line(
                             out += _neg_plain_literal(chunk, len(out)) or tokenize_expr(chunk, 0, len(chunk), pool, array_open=True, base_off=len(out))
                             continue
                         out += (_neg_plain_literal(chunk, len(out)) if using_m is None and _pnext not in (";", "'") else None) or tokenize_expr(chunk, 0, len(chunk), pool, seed_binary_arith_op=using_m is not None or (_pnext in (";", "'") and chunk.strip().isdigit()))
+            elif lcp == 1424 and rest.strip().upper() == "OFF":
+                out.append(PFT_TEXT_TO_CODE["OFF"])       # CLIP OFF: the keyword is the statement's own argument
             elif lcp == 420 and rest.strip().upper() == "NEXT":
                 out.append(PFT_TEXT_TO_CODE["NEXT"])      # RESUME NEXT: the keyword is the statement's own argument
             elif lcp in (12, 16, 32, 64, 172, 196, 200, 204, 208) and (re.fullmatch(r"-?\d+(?:\.\d+)?", rest.strip()) or _RADIX_LIT_RE.match(rest)):
