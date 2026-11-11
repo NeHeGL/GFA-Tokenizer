@@ -295,8 +295,8 @@ def push16(buf: bytearray, val: int) -> None:
 def _on_menu_box_numeric(args_expr: str, out: bytearray, pool, idx: int) -> bool:
     """ON MENU IBOX/OBOX n,x,y,w,h GOSUB lbl with five plain integers: four integer literals, then the
     fifth as a packed float after its own comma, then the GOSUB trailer (ed36 + ed378 probes)."""
-    parts = [p.strip() for p in args_expr.split(",")]
-    if len(parts) != 5 or not all(re.fullmatch(r"-?\d+", p) for p in parts):
+    parts = [p.strip() for p in _split_top_level_commas(args_expr)]
+    if len(parts) != 5 or not re.fullmatch(r"-?\d+", parts[4]) or "#" in args_expr:
         return False
     head = ",".join(parts[:4])
     out += tokenize_expr(head, 0, len(head), pool, base_off=len(out))
@@ -431,6 +431,19 @@ _DEF_LINE_RE = re.compile(r'^\s*DEF(FLT|STR|INT|BIT|BYT|WRD)\s+"([^"]*)"', re.IG
 
 
 _ARR_OF_SCALAR = {0: 4, 1: 5, 2: 6, 3: 7, 8: 12, 9: 13}
+
+
+def _undeclared_bare_array_ref(nm, text: str, pos: int, end: int) -> bool:
+    """A bare name directly followed by "(" that is no keyword function, DEFFN or procedure is an array element in the editor
+    even when the listing never DIMs it (BLOCK.GFA reads smfdb(1) next to a DIM'd smfdb%())."""
+    name = nm.group(0).lower()
+    if name in _CURRENT_DECLARED_DEFFN or name in _USER_PROC_NAMES or name in _BUILTIN_BARE_ARRAYS or text[nm.end() : nm.end() + 2] == "()":
+        return False
+    for table, mx in ((PFT_TEXT_TO_CODE, _MAX_PFT_WORD_LEN), (SFT_TEXT_TO_CODE, _MAX_SFT_WORD_LEN)):
+        k = _try_match_keyword(text, pos, table, mx)
+        if k is not None and k[1] >= nm.end():
+            return False
+    return True
 
 
 def _bare_arr_type(name: str) -> int:
@@ -744,12 +757,14 @@ _ASSIGN_RHS_378 = False
 
 def _tokenize_decl_params(args: str, pool) -> bytes:
     """Parameter list of a PROCEDURE/FUNCTION header ('VAR o#()' uses the 0x33 token)."""
-    global _DECL_PARAMS_MODE
+    global _DECL_PARAMS_MODE, _DECL_NAMES_ONLY
     _DECL_PARAMS_MODE = True
+    _DECL_NAMES_ONLY = True
     try:
         return tokenize_expr(args, 0, len(args), pool)
     finally:
         _DECL_PARAMS_MODE = False
+        _DECL_NAMES_ONLY = False
 
 
 def _encode_call_args(args: str, pool, base: int | None = None) -> bytes:
@@ -758,7 +773,7 @@ def _encode_call_args(args: str, pool, base: int | None = None) -> bytes:
     _prev_plus = _CALL_378_PRIOR_ARG_PLUS_LIT
     _prev_comma = _CALL_378_TOP_COMMA_POS
     out = bytearray()
-    out.append(_CALL_STRING_OPEN if _expr_starts_string(args) else PFT_TEXT_TO_CODE["("])
+    out.append(_CALL_STRING_OPEN if (_expr_starts_string(args) and not _has_top_level_compare(_split_top_level_commas(args)[0])) else PFT_TEXT_TO_CODE["("])
     _CALL_ARG_MODE = True
     _CALL_378_PRIOR_ARG_PLUS_LIT = False
     _CALL_378_TOP_COMMA_POS = 0
@@ -788,6 +803,7 @@ _ON_MENU_ARGS_378 = False  # ON MENU IBOX/OBOX arg list (idx 0 / 0x21 float pref
 _ON_MENU_EXPR_378 = False  # ON MENU args include float # expressions
 _PERSIST_FORCE_FLOAT = False  # seed_force_float_literal for whole expression
 _DECL_PARAMS_MODE = False  # tokenizing a PROCEDURE/FUNCTION parameter list
+_DECL_NAMES_ONLY = False   # LOCAL list or PROCEDURE/FUNCTION formals: every name is a variable, never a keyword (time$, date$, timer)
 
 
 _FLOAT_ARG_FUNCS = frozenset("ABS SGN INT FIX FRAC SQR SIN COS TAN ATN EXP LOG LOG10 ROUND TRUNC RANDOM MAX MIN EXEC".split())
@@ -1408,6 +1424,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 (nm.group(0).lower() in _CURRENT_DECLARED_ARRAYS and nm.group(0).lower() not in _BUILTIN_BARE_ARRAYS
                  and not _builtin_function_wins(nm.group(0), text, nm.end(), end))
                 or (nm.group(0).lower() in _FALLBACK_AS_ARRAY_NAMES and text[nm.end() : nm.end() + 2] != "()")
+                or _undeclared_bare_array_ref(nm, text, pos, end)
             )
         ):
             # The 8 VDI-pseudo-array names (CONTRL/INTIN/etc, added to
@@ -1434,6 +1451,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 push16(out, idx)
             pos = nm.end() + 1
             pstack.append(None)
+            rstack.append(_bare_arr_type(nm.group(0)) in STRING_VST_TYPES)
             arr_levels.append(len(pstack))
             array_open = True
             zero_filler = True
@@ -1647,6 +1665,10 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     kw = None          # 3.6: a program that already uses curdir$ as a variable keeps it one
             if sft is not None and not text[pos:sft[1]].endswith(("(", "{", ")")) and text[pos:sft[1]].upper() in _NEW378_SFT and sft[1] <= varref[3]:
                 sft = None
+        if _DECL_NAMES_ONLY and varref is not None and text[pos:pos + 3].upper() != "VAR":
+            kw = None
+            sft = None
+            var_len = varref[3] - pos
         if (kw is not None and varref is not None and not just_saw_value and varref[3] == kw[1]
                 and (text[pos:kw[1]].upper() in _STATEMENT_WORDS_AS_VARS
                      or (text[pos:kw[1]].upper() in _SEPARATOR_WORDS_AS_VARS
@@ -1668,7 +1690,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
         # tokenizer's tie-break (kw_len checked before sft_len below)
         # always picked the GFAPFT single-byte form instead, producing an
         # entirely different, wrong-length opcode.
-        prefer_sft = kw_len == best and sft_len == best and text[pos:pos + kw_len].upper() in ("SUCC(", "PRED(")
+        prefer_sft = kw_len == best and sft_len == best and text[pos:pos + kw_len].upper() in ("SUCC(", "PRED(") and not _expr_starts_string(text[pos + kw_len:end])   # a string argument takes the PFT form (83/85)
         if best == -1:
             pass
         elif kw_len == best and not prefer_sft:
@@ -1991,7 +2013,8 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     just_saw_value = False
                     continue
                 _opcode = _function_opcode(matched, text, newpos, end, code)
-                if matched == "," and _CALL_ARG_MODE and paren_depth == 0 and _expr_starts_string(text[newpos:end]):
+                if (matched == "," and _CALL_ARG_MODE and paren_depth == 0 and _expr_starts_string(text[newpos:end])
+                        and not _has_top_level_compare(_split_top_level_commas(text[newpos:end])[0])):   # m$="F" is a numeric value
                     # Procedure-call argument list: the editor writes the
                     # 'string follows' variant of ',' (0x9c) when the next
                     # argument is string-typed (mined from real files).
@@ -2096,8 +2119,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 elif matched == ",":
                     just_saw_value = False
                     if (
-                        TOKENIZE_TARGET == "378"
-                        and _CALL_ARG_MODE
+                        _CALL_ARG_MODE
                         and paren_depth == 0
                     ):
                         # Each procedure actual starts fresh; do not let
@@ -2928,9 +2950,11 @@ def encode_line(
     global _CURRENT_DECLARED_ARRAYS, _CURRENT_DECLARED_DEFFN
     _CURRENT_DECLARED_ARRAYS = frozenset(declared_arrays)
     _CURRENT_DECLARED_DEFFN = frozenset(declared_deffn)
+    global _DECL_NAMES_ONLY
+    _DECL_NAMES_ONLY = bool(re.match(r"\s*LOCAL[ 	]", text, re.IGNORECASE))
     if not _DEF_PRESCANNED:
         _apply_def_directive(text)
-    stripped = text.strip()
+    stripped = text.strip(" \t\r\n")      # NOT str.strip(): it also eats \x1c-\x1f, which are legal comment bytes
     stripped = _normalize_keyword_alias(stripped)
     body = stripped
     comment: tuple[int, str] | None = None
@@ -3565,10 +3589,6 @@ def encode_line(
     m = re.match(r"^ON\s+MENU\s+IBOX\s+(.+?)\s+GOSUB\s+([A-Za-z_][A-Za-z0-9_.]*)\s*$", body, re.IGNORECASE)
     if m:
         args_expr, target = m.group(1), m.group(2)
-        if True:
-            _parts = [p.strip() for p in args_expr.split(",")]
-            if len(_parts) == 5 and _parts[-1] == _parts[-2]:
-                args_expr = ",".join(_parts[:-1])
         idx = pool.get_or_add(11, target)
         push16(out, 952)
         if _on_menu_box_numeric(args_expr, out, pool, idx):
@@ -3592,8 +3612,8 @@ def encode_line(
                 _ON_MENU_EXPR_378 = False
         else:
             out += tokenize_expr(args_expr, 0, len(args_expr), pool)
-        if True:
-            _378_on_menu_gosub_tail(out, idx, expr_args=_expr_menu)
+        if _expr_menu:
+            _378_on_menu_gosub_tail(out, idx, expr_args=True)
         else:
             out.append(PFT_TEXT_TO_CODE["GOSUB"])
             out.append(224 + 11)
@@ -3604,10 +3624,6 @@ def encode_line(
     m = re.match(r"^ON\s+MENU\s+OBOX\s+(.+?)\s+GOSUB\s+([A-Za-z_][A-Za-z0-9_.]*)\s*$", body, re.IGNORECASE)
     if m:
         args_expr, target = m.group(1), m.group(2)
-        if True:
-            _parts = [p.strip() for p in args_expr.split(",")]
-            if len(_parts) == 5 and _parts[-1] == _parts[-2]:
-                args_expr = ",".join(_parts[:-1])
         idx = pool.get_or_add(11, target)
         push16(out, 956)
         if _on_menu_box_numeric(args_expr, out, pool, idx):
@@ -3626,8 +3642,8 @@ def encode_line(
                 _ON_MENU_EXPR_378 = False
         else:
             out += tokenize_expr(args_expr, 0, len(args_expr), pool)
-        if True:
-            _378_on_menu_gosub_tail(out, idx, expr_args=_expr_menu)
+        if _expr_menu:
+            _378_on_menu_gosub_tail(out, idx, expr_args=True)
         else:
             out.append(PFT_TEXT_TO_CODE["GOSUB"])
             out.append(224 + 11)
