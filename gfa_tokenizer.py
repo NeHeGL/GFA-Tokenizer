@@ -418,6 +418,13 @@ _FALLBACK_AS_ARRAY_NAMES = {"v_clsvwk"}   # FORM_ALERT( is the d0 9f function ca
 
 # DEFINT/DEFFLT/DEFSTR/DEFBIT/DEFBYT/DEFWRD "a-z": the editor types every bare name by its first letter from this table,
 # which changes as the listing's DEFxxx lines are entered (tokenize_source resets it, encode_line applies each directive).
+_STATEMENT_WORDS_AS_VARS = {"BUTTON", "MENU", "MESSAGE", "OFFSET", "ERROR", "STOP", "BREAK", "CONT", "OFF", "WITH", "USING",
+                              "KILL", "BASE", "IBOX", "OBOX", "MOD", "DIV", "AND", "OR", "XOR", "EQV", "IMP"}
+# statement separators: only a variable when something that wants an operand precedes them
+_SEPARATOR_WORDS_AS_VARS = {"STEP", "TO", "DOWNTO", "THEN", "AS"}
+_AFTER_RANGE_WORD_RE = re.compile(r"(?:^|[^A-Za-z0-9_.$%&|!#])(?:STEP|TO|DOWNTO)$", re.IGNORECASE)
+
+
 _DEF_SUFFIX = {"FLT": "#", "STR": "$", "INT": "%", "BIT": "!", "BYT": "|", "WRD": "&"}
 _DEF_TYPE_BY_LETTER: dict[str, int] = {}
 _DEF_LINE_RE = re.compile(r'^\s*DEF(FLT|STR|INT|BIT|BYT|WRD)\s+"([^"]*)"', re.IGNORECASE)
@@ -428,6 +435,19 @@ _ARR_OF_SCALAR = {0: 4, 1: 5, 2: 6, 3: 7, 8: 12, 9: 13}
 
 def _bare_arr_type(name: str) -> int:
     return _ARR_OF_SCALAR.get(_bare_type(name), 4)
+
+
+_DEF_PRESCANNED = False
+
+
+def prescan_def_directives(lines) -> None:
+    """The editor types bare names from the DEFxxx table it rebuilds from the WHOLE listing first (a DEFWRD far below still
+    types the variables above it), so callers tokenizing a listing line by line call this once up front."""
+    global _DEF_PRESCANNED
+    _DEF_TYPE_BY_LETTER.clear()
+    for _l in lines:
+        _apply_def_directive(_l)
+    _DEF_PRESCANNED = True
 
 
 def _bare_type(name: str) -> int:
@@ -1627,6 +1647,13 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     kw = None          # 3.6: a program that already uses curdir$ as a variable keeps it one
             if sft is not None and not text[pos:sft[1]].endswith(("(", "{", ")")) and text[pos:sft[1]].upper() in _NEW378_SFT and sft[1] <= varref[3]:
                 sft = None
+        if (kw is not None and varref is not None and not just_saw_value and varref[3] == kw[1]
+                and (text[pos:kw[1]].upper() in _STATEMENT_WORDS_AS_VARS
+                     or (text[pos:kw[1]].upper() in _SEPARATOR_WORDS_AS_VARS
+                         and (text[:pos].rstrip()[-1:] in ("(", ",", "=", "+", "-", "*", "/", "^", "<", ">")
+                              or _AFTER_RANGE_WORD_RE.search(text[:pos].rstrip())
+                              or (text[pos:kw[1]].upper() == "STEP" and text[kw[1]:end].strip() == ""))))):
+            kw = None             # statement-only word where an operand is expected is an ordinary variable (3.6TT editor: IF button<>FALSE)
         kw_len = (kw[1] - pos) if kw is not None else -1
         sft_len = (sft[1] - pos) if sft is not None else -1
         best = max(var_len, kw_len, sft_len)
@@ -2898,7 +2925,8 @@ def encode_line(
     global _CURRENT_DECLARED_ARRAYS, _CURRENT_DECLARED_DEFFN
     _CURRENT_DECLARED_ARRAYS = frozenset(declared_arrays)
     _CURRENT_DECLARED_DEFFN = frozenset(declared_deffn)
-    _apply_def_directive(text)
+    if not _DEF_PRESCANNED:
+        _apply_def_directive(text)
     stripped = text.strip()
     stripped = _normalize_keyword_alias(stripped)
     body = stripped
@@ -5857,7 +5885,6 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
     cut = text.find("\x1a")
     if cut != -1:
         text = text[:cut]
-    _DEF_TYPE_BY_LETTER.clear()
     pool = IdentPool()
     # Optional variable-table pre-seed (--var-order): the compiler allocates a5 slots by type group and, inside a group, by the
     # order of the editor's name list.  A program whose original author's table order differs from the text order (variables
@@ -5896,6 +5923,7 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
             # line -- matches str.splitlines()'s own behavior, which
             # text.split("\n") doesn't share.
             lines.pop()
+    prescan_def_directives(lines)
     declared_arrays = _scan_declared_bare_arrays(lines)
     declared_deffn = _scan_declared_deffn_names(lines)
     _USER_PROC_NAMES.clear()
