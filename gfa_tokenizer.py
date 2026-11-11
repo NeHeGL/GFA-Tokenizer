@@ -433,10 +433,12 @@ _DEF_LINE_RE = re.compile(r'^\s*DEF(FLT|STR|INT|BIT|BYT|WRD)\s+"([^"]*)"', re.IG
 _ARR_OF_SCALAR = {0: 4, 1: 5, 2: 6, 3: 7, 8: 12, 9: 13}
 
 
-def _undeclared_bare_array_ref(nm, text: str, pos: int, end: int, paren_depth: int = 0) -> bool:
+def _undeclared_bare_array_ref(nm, text: str, pos: int, end: int, paren_depth: int = 0, pool=None) -> bool:
     """A bare name directly followed by "(" that is no keyword function, DEFFN or procedure is an array element in the editor
     even when the listing never DIMs it (BLOCK.GFA reads smfdb(1) next to a DIM'd smfdb%())."""
     name = nm.group(0).lower()
+    if pool is not None and pool.has(_bare_type(name), name):
+        return False        # already a plain variable in the pool: 'name(' is that variable followed by a group
     if name in _CURRENT_DECLARED_DEFFN or name in _USER_PROC_NAMES or name in _BUILTIN_BARE_ARRAYS:
         return False
     if name in ("tab", "spc", "at") and not (_PRINT_STMT and paren_depth == 0):
@@ -803,7 +805,7 @@ _LIT_THEN_OP_RE = re.compile(r"\s*(?:[-+*/^=<>;\\]|(?:AND|OR|XOR|MOD|DIV|EQV|IMP
 _BRACE_FIRST = False   # tokenizing the address of a memory-write statement CARD{addr}=...
 _CASE_MODE = False   # encoding a CASE line: short string literals use the 4-byte form
 _NEG_INT_ARG_RE = re.compile(
-    r"(?:\bL:|\bW:|\bMALLOC\(|\b(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|~\s*(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|\b(?:KBSHIFT|MENU|SYSCONF)\(|\bC:[A-Za-z_][A-Za-z0-9_.]*[%&|!#]?\(|\b(?:AND|OR|XOR|INP|FSFIRST|MUL|DIV)\((?:(?:[^()]|\((?:[^()]|\([^()]*\))*\))*,)?|\b(?:MKL|MKI|CHR|STR)\$\(|\b(?:LEFT|RIGHT|MID|STR)\$\((?:[^()]|\([^()]*\))*,\s*|\b(?:RELSEEK|SEEK)\s*#\s*\d+\s*,\s*|\b[A-Za-z]+_[A-Za-z0-9_]*\((?:[^()]*,)?)\s*$",
+    r"(?:\bL:|\bW:|\bMALLOC\(|\b(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|~\s*(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|\b(?:KBSHIFT|MENU|SYSCONF)\(|\bC:[A-Za-z_][A-Za-z0-9_.]*[%&|!#]?\(|\b(?:AND|OR|XOR|INP|FSFIRST|MUL|DIV)\((?:(?:[^()]|\((?:[^()]|\([^()]*\))*\))*,)?|\b(?:MKL|MKI|CHR|STR)\$\(|\b(?:LEFT|RIGHT|MID|STR)\$\((?:[^()]|\([^()]*\))*,\s*|\b(?:RELSEEK|SEEK)\s*#\s*\d+\s*,\s*|\b[A-Za-z]+_[A-Za-z0-9_]*\((?:(?:[^()]|\([^()]*\))*,)?)\s*$",
     re.IGNORECASE,
 )
 _STMT_ARGS_MODE = False   # tokenizing the argument list of a plain keyword statement
@@ -851,9 +853,23 @@ def _in_array_subscript(text: str, pos: int) -> bool:
     return key not in PFT_TEXT_TO_CODE and key not in SFT_TEXT_TO_CODE
 
 
+def _mask_string_literals(text: str, upto: int) -> str:
+    """text with the characters of every complete "..." literal before upto blanked, so parenthesis scans ignore them."""
+    out = list(text)
+    in_q = False
+    for i in range(min(upto, len(text))):
+        if text[i] == '"':
+            in_q = not in_q
+            out[i] = " "
+        elif in_q:
+            out[i] = " "
+    return "".join(out)
+
+
 def _enclosing_float_ctx(text: str, pos: int) -> bool:
     """True when the innermost unclosed '(' before pos is a plain grouping paren, or the
     call paren of a float-argument function (hex/int literals inside are packed floats)."""
+    text = _mask_string_literals(text, pos)
     depth = 0
     i = pos - 1
     while i >= 0:
@@ -1185,9 +1201,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     and text[:pos].strip() == ""):
                 first_lit_op = True       # seeded start-of-expression hex ('FOR .. TO &H777 STEP n')
             elif (base in (16, 8, 2) and out and out[-1] == 30
-                    and text[:pos].rstrip().endswith("-")
-                    and text[:pos].rstrip()[:-1].rstrip()[-1:] in ("(", ",")
-                    and _enclosing_float_ctx(text, pos)):
+                    and text[:pos].rstrip().endswith("-")):
                 # '-&H40000' as a float-function argument: opcode 30 + the hex packed float
                 first_lit_op = True
                 was_binary_arith_op = True
@@ -1438,7 +1452,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 (nm.group(0).lower() in _CURRENT_DECLARED_ARRAYS and nm.group(0).lower() not in _BUILTIN_BARE_ARRAYS
                  and not _builtin_function_wins(nm.group(0), text, nm.end(), end))
                 or (nm.group(0).lower() in _FALLBACK_AS_ARRAY_NAMES and text[nm.end() : nm.end() + 2] != "()")
-                or (not was_c and _undeclared_bare_array_ref(nm, text, pos, end, paren_depth))
+                or (not was_c and _undeclared_bare_array_ref(nm, text, pos, end, paren_depth, pool))
             )
         ):
             # The 8 VDI-pseudo-array names (CONTRL/INTIN/etc, added to
@@ -1690,11 +1704,12 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             var_len = varref[3] - pos
         if (kw is not None and varref is not None and not just_saw_value and varref[3] == kw[1]
                 and (text[pos:kw[1]].upper() in _STATEMENT_WORDS_AS_VARS
-                     or (text[pos:kw[1]].upper() == "VAR" and not re.match(r"\s*[A-Za-z_]", text[kw[1]:end]))
+                     or (text[pos:kw[1]].upper() == "VAR" and (not re.match(r"\s*[A-Za-z_]", text[kw[1]:end])
+                                                              or re.match(r"\s*(?:AND|OR|XOR|MOD|DIV|EQV|IMP)(?![A-Za-z0-9_])", text[kw[1]:end], re.IGNORECASE)))
                      or (text[pos:kw[1]].upper() in _SEPARATOR_WORDS_AS_VARS
-                         and (text[:pos].rstrip()[-1:] in ("(", ",", "=", "+", "-", "*", "/", "^", "<", ">")
+                         and (text[:pos].rstrip()[-1:] in ("(", ",", "=", "+", "-", "*", "/", "^", "<", ">", ";")
                               or _AFTER_RANGE_WORD_RE.search(text[:pos].rstrip())
-                              or (text[pos:kw[1]].upper() == "STEP" and text[kw[1]:end].strip() == "")
+                              or (text[pos:kw[1]].upper() in ("STEP", "AS") and text[kw[1]:end].strip() == "")
                               or re.match(r"\s*[*/^)]", text[kw[1]:end])
                               or (text[pos:kw[1]].upper() in ("OFF", "AS", "OFFSET") and re.match(r"\s*[<>=+\-*/^),]", text[kw[1]:end]))
                               or (text[pos:kw[1]].upper() == "OFF" and text[kw[1]:end].strip() == "" and pool.has(_bare_type("off"), "off")))))):
@@ -1740,7 +1755,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 and paren_depth == 0
                 and text[pos - 1 : pos] == "("
                 and not _skip_arr_pass
-                and not (TOKENIZE_TARGET == "378" and bytes(out[-4:-2]) == b"\xd0\xbd")   # '*arr$()': plain ')'
+                and not (bytes(out[-4:-2]) == b"\xd0\xbd")   # '*arr$()': plain ')'
                 and (
                     (len(out) >= 2 and out[-2] in (0xE4, 0xE5, 0xE6, 0xE7, 0xEC, 0xED))
                     or (len(out) >= 3 and out[-3] in (0xF4, 0xF5, 0xF6, 0xF7, 0xFC, 0xFD))
@@ -1799,6 +1814,11 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 out.append(0xBD)
                 star_addr = True
                 pos = newpos
+                continue
+            if op_key == "-" and not just_saw_value and re.match(r"\s*\)", text[newpos:end]):
+                out.append(PFT_TEXT_TO_CODE["-"])      # QSORT tab$(-): always the numeric minus
+                pos = newpos
+                just_saw_value = False
                 continue
             if op_key == "+" and not just_saw_value and re.match(r"\s*\)", text[newpos:end]):
                 out.append(PFT_TEXT_TO_CODE["+"])      # QSORT tab$(+): always the numeric plus
@@ -2224,7 +2244,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 out.append(_sft_variant(matched_upper, text, newpos, end, code))
             last_was_string = matched_upper.rstrip("(").endswith("$")
             last_was_string_literal = False
-            if matched_upper.endswith(("(", "{")):
+            if matched_upper.endswith("("):          # a "{" never counted: its "}" has no matching decrement
                 paren_depth += 1
             if "(" in matched_upper:
                 pstack.append(None)         # also 'LOF(#' style entries that do not end in '('
@@ -2282,14 +2302,14 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     # (0xce), not the plain 0x00 this call's normal
                     # default would otherwise use.
                     _prev_fn = _FORCE_NEG_INT
-                    _FORCE_NEG_INT = TOKENIZE_TARGET == "378"
+                    _FORCE_NEG_INT = True
                     try:
                         out += tokenize_expr(prefix, 0, len(prefix), pool, array_open=True, seed_zero_filler=False, base_off=base_off + len(out))
                     finally:
                         _FORCE_NEG_INT = _prev_fn
                     out.append(PFT_TEXT_TO_CODE[","])
                 _prev_fn = _FORCE_NEG_INT
-                _FORCE_NEG_INT = TOKENIZE_TARGET == "378"
+                _FORCE_NEG_INT = True
                 try:
                     out += tokenize_expr(arg_parts[-1], 0, len(arg_parts[-1]), pool, array_open=True, base_off=base_off + len(out))
                 finally:
@@ -4037,7 +4057,7 @@ def encode_line(
             # directly against a ground-truth compiled 'ADD i#(1),1'.
             out.append(PFT_TEXT_TO_CODE[")"])
             out.append(PFT_TEXT_TO_CODE[","])
-            out += tokenize_expr(value_expr, 0, len(value_expr), pool)
+            out += tokenize_expr(value_expr, 0, len(value_expr), pool, seed_force_float_literal=type_ in (4, 7))
             _append_comment(out, comment)
             return bytes(out)
 
@@ -5928,7 +5948,7 @@ _378_DETECT_PATTERN = re.compile(
 def listing_needs_378_target(text: str) -> bool:
     """Heuristic: GBE-only statement names present (not a guarantee)."""
     cut = text.find("\x1a")
-    if cut != -1:
+    if cut != -1 and text[cut:].strip("\x1a \r\n\t ") == "":     # only a trailing Ctrl-Z is the DOS end-of-file mark
         text = text[:cut]
     return _378_DETECT_PATTERN.search(text) is not None
 
@@ -5954,7 +5974,7 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
     # truncating there (not just stripping trailing whitespace) matches
     # what the real editor's own file-load would have seen.
     cut = text.find("\x1a")
-    if cut != -1:
+    if cut != -1 and text[cut:].strip("\x1a \r\n\t ") == "":     # only a trailing Ctrl-Z is the DOS end-of-file mark
         text = text[:cut]
     pool = IdentPool()
     # Optional variable-table pre-seed (--var-order): the compiler allocates a5 slots by type group and, inside a group, by the
