@@ -433,12 +433,14 @@ _DEF_LINE_RE = re.compile(r'^\s*DEF(FLT|STR|INT|BIT|BYT|WRD)\s+"([^"]*)"', re.IG
 _ARR_OF_SCALAR = {0: 4, 1: 5, 2: 6, 3: 7, 8: 12, 9: 13}
 
 
-def _undeclared_bare_array_ref(nm, text: str, pos: int, end: int) -> bool:
+def _undeclared_bare_array_ref(nm, text: str, pos: int, end: int, paren_depth: int = 0) -> bool:
     """A bare name directly followed by "(" that is no keyword function, DEFFN or procedure is an array element in the editor
     even when the listing never DIMs it (BLOCK.GFA reads smfdb(1) next to a DIM'd smfdb%())."""
     name = nm.group(0).lower()
-    if name in _CURRENT_DECLARED_DEFFN or name in _USER_PROC_NAMES or name in _BUILTIN_BARE_ARRAYS or text[nm.end() : nm.end() + 2] == "()":
+    if name in _CURRENT_DECLARED_DEFFN or name in _USER_PROC_NAMES or name in _BUILTIN_BARE_ARRAYS:
         return False
+    if name in ("tab", "spc", "at") and not (_PRINT_STMT and paren_depth == 0):
+        return True
     for table, mx in ((PFT_TEXT_TO_CODE, _MAX_PFT_WORD_LEN), (SFT_TEXT_TO_CODE, _MAX_SFT_WORD_LEN)):
         k = _try_match_keyword(text, pos, table, mx)
         if k is not None and k[1] >= nm.end():
@@ -811,6 +813,7 @@ _ON_MENU_ARGS_378 = False  # ON MENU IBOX/OBOX arg list (idx 0 / 0x21 float pref
 _ON_MENU_EXPR_378 = False  # ON MENU args include float # expressions
 _PERSIST_FORCE_FLOAT = False  # seed_force_float_literal for whole expression
 _DECL_PARAMS_MODE = False  # tokenizing a PROCEDURE/FUNCTION parameter list
+_PRINT_STMT = False         # PRINT/LPRINT item list: TAB( SPC( AT( are print modifiers only here (elsewhere they are plain array names)
 _VARLIST_STMT = False       # READ / INPUT list: names are variable targets, so a DIM'd array beats a same-named function
 _DECL_NAMES_ONLY = False   # LOCAL list or PROCEDURE/FUNCTION formals: every name is a variable, never a keyword (time$, date$, timer)
 
@@ -1168,6 +1171,8 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
         num = parse_number(text, pos)
         if num is not None:
             value, is_float, newpos, base = num
+            if base == 10 and not is_float and value > 2147483647:
+                is_float = True          # no longer fits a long: the editors store it as a packed float
             first_lit_op = False
             if (not is_float and not was_pending_unary_minus
                     and text[:pos].rstrip()[-1:] in ("(", ",")
@@ -1433,7 +1438,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 (nm.group(0).lower() in _CURRENT_DECLARED_ARRAYS and nm.group(0).lower() not in _BUILTIN_BARE_ARRAYS
                  and not _builtin_function_wins(nm.group(0), text, nm.end(), end))
                 or (nm.group(0).lower() in _FALLBACK_AS_ARRAY_NAMES and text[nm.end() : nm.end() + 2] != "()")
-                or (not was_c and _undeclared_bare_array_ref(nm, text, pos, end))
+                or (not was_c and _undeclared_bare_array_ref(nm, text, pos, end, paren_depth))
             )
         ):
             # The 8 VDI-pseudo-array names (CONTRL/INTIN/etc, added to
@@ -1674,6 +1679,8 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     kw = None          # 3.6: a program that already uses curdir$ as a variable keeps it one
             if sft is not None and not text[pos:sft[1]].endswith(("(", "{", ")")) and text[pos:sft[1]].upper() in _NEW378_SFT and sft[1] <= varref[3]:
                 sft = None
+        if kw is not None and varref is not None and text[pos:kw[1]].upper() in ("TAB(", "SPC(", "AT(") and not (_PRINT_STMT and paren_depth == 0):
+            kw = None
         if (kw is not None and varref is not None and text[pos:kw[1]].upper() in ("MID$(", "LEFT$(", "RIGHT$(")
                 and _numeric_first_arg(_split_top_level_commas(text[kw[1]:end])[0].rstrip(") "))):
             kw = None             # a number where the string belongs: the editors read mid$(3,10) as an element of a string array
@@ -1689,7 +1696,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                               or _AFTER_RANGE_WORD_RE.search(text[:pos].rstrip())
                               or (text[pos:kw[1]].upper() == "STEP" and text[kw[1]:end].strip() == "")
                               or re.match(r"\s*[*/^)]", text[kw[1]:end])
-                              or (text[pos:kw[1]].upper() == "OFF" and re.match(r"\s*[<>=+\-,]", text[kw[1]:end]))
+                              or (text[pos:kw[1]].upper() in ("OFF", "AS", "OFFSET") and re.match(r"\s*[<>=+\-*/^),]", text[kw[1]:end]))
                               or (text[pos:kw[1]].upper() == "OFF" and text[kw[1]:end].strip() == "" and pool.has(_bare_type("off"), "off")))))):
             kw = None             # statement-only word where an operand is expected is an ordinary variable (3.6TT editor: IF button<>FALSE)
         kw_len = (kw[1] - pos) if kw is not None else -1
@@ -1793,8 +1800,14 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 star_addr = True
                 pos = newpos
                 continue
+            if op_key == "+" and not just_saw_value and re.match(r"\s*\)", text[newpos:end]):
+                out.append(PFT_TEXT_TO_CODE["+"])      # QSORT tab$(+): always the numeric plus
+                pos = newpos
+                just_saw_value = False
+                continue
             if (op_key == "+" and not just_saw_value and not _VRC_COPY_378
-                    and not re.search(r"[\w)}%&|!#$.]\s*$", text[:pos])):
+                    and not re.search(r"[\w)}%&|!#$.]\s*$", text[:pos])
+                    and not re.match(r"\s*\)", text[newpos:end])):       # '(+)' is a plain plus
                 out.append(29)        # unary plus (ed378: x#=+y# -> 1d e0 00)
                 force_float_literal = True     # '+5' operand is a float literal
                 pos = newpos
@@ -2653,6 +2666,8 @@ def _try_bare_int_literal_rhs(rhs: str) -> bytes | None:
     m = _INT_RHS_RE.match(rhs)
     if not m:
         return None
+    if abs(int(m.group(1))) > 2147483647:
+        return None       # beyond a long: a packed float, via the expression path
     out = bytearray()
     out.append(201)
     out.append(200)
@@ -2964,15 +2979,20 @@ def encode_line(
     global _CURRENT_DECLARED_ARRAYS, _CURRENT_DECLARED_DEFFN
     _CURRENT_DECLARED_ARRAYS = frozenset(declared_arrays)
     _CURRENT_DECLARED_DEFFN = frozenset(declared_deffn)
-    global _DECL_NAMES_ONLY, _VARLIST_STMT
+    global _DECL_NAMES_ONLY, _VARLIST_STMT, _PRINT_STMT
+    _PRINT_STMT = bool(re.match(r"^\s*(?:PRINT|LPRINT)(?![A-Za-z0-9_.$%&|!#])", text, re.IGNORECASE)) and not re.match(r"^\s*(?:PRINT|LPRINT)(?:\s*#\d+\s*,)?\s*USING", text, re.IGNORECASE)
     _VARLIST_STMT = bool(re.match(r"\s*(?:READ|INPUT|LINE\s+INPUT)[ 	]", text, re.IGNORECASE))
     _DECL_NAMES_ONLY = bool(re.match(r"\s*LOCAL[ 	]", text, re.IGNORECASE))
     if not _DEF_PRESCANNED:
         _apply_def_directive(text)
     stripped = text.strip(" \t\r\n")      # NOT str.strip(): it also eats \x1c-\x1f, which are legal comment bytes
     stripped = _normalize_keyword_alias(stripped)
+    _keep = _normalize_keyword_alias(text.lstrip(" \t").rstrip("\r\n"))     # a comment keeps its trailing spaces
     body = stripped
     comment: tuple[int, str] | None = None
+    if (body.startswith("'") or body[:3].upper() == "REM" or body.startswith("$") or body.startswith(".")
+            or (body[:4].upper() == "DATA" and (len(body) == 4 or body[4] in " \t"))):
+        body = _keep
     if not (
         body.startswith("'")
         or body[:3].upper() == "REM"
@@ -2980,7 +3000,7 @@ def encode_line(
         or body.startswith(".")
         or (body[:4].upper() == "DATA" and (len(body) == 4 or body[4] in " \t"))
     ):
-        body, comment = _split_trailing_comment(body)
+        body, comment = _split_trailing_comment(_keep if not (body[:4].upper() == "DATA") else body)
         body = body.rstrip()
 
     global _LINE_OUT, _CASE_MODE, _BRACE_FIRST, _STMT_ARGS_MODE, _EXEC_ARG_MODE, _MID_SUBSTR_ASSIGN
@@ -4437,6 +4457,8 @@ def encode_line(
             lcp = 1176       # PCIRCLE with clip radii (5 args)
         if lcp == 1164 and len(_split_top_level_commas(rest.strip())) >= 5:
             lcp = 1168       # CIRCLE with w1#,w2# clip radii
+        if lcp == 1188 and len(_split_top_level_commas(rest.strip())) >= 6:
+            lcp = 1192       # PELLIPSE with start/end angles
         if lcp == 1180 and len(_split_top_level_commas(rest.strip())) >= 6:
             lcp = 1184       # ELLIPSE with 6 float args (SINEWAVE.GFA)
         if lcp == 860 and not rest.strip():
@@ -4698,8 +4720,7 @@ def encode_line(
                         out.append(PFT_TEXT_TO_CODE[","])
                     part_stripped = part.strip()
                     if re.match(r"^-?\d+$", part_stripped):
-                        out.append(200)
-                        push32(out, int(part_stripped) & 0xFFFFFFFF)
+                        _emit_int_literal(out, len(out), 10, int(part_stripped) & 0xFFFFFFFF, 0)       # odd code + zero filler on an even offset
                     else:
                         out += tokenize_expr(part, 0, len(part), pool)
             elif lcp == 1432 and re.search(r"\bOFFSET\b", rest, re.IGNORECASE):
