@@ -437,16 +437,17 @@ def _undeclared_bare_array_ref(nm, text: str, pos: int, end: int, paren_depth: i
     """A bare name directly followed by "(" that is no keyword function, DEFFN or procedure is an array element in the editor
     even when the listing never DIMs it (BLOCK.GFA reads smfdb(1) next to a DIM'd smfdb%())."""
     name = nm.group(0).lower()
+    if name in _CURRENT_DECLARED_DEFFN or name in _BUILTIN_BARE_ARRAYS:
+        return False
+    if not (name in ("tab", "spc", "at") and not (_PRINT_STMT and paren_depth == 0)):
+        for table, mx in ((PFT_TEXT_TO_CODE, _MAX_PFT_WORD_LEN), (SFT_TEXT_TO_CODE, _MAX_SFT_WORD_LEN)):
+            k = _try_match_keyword(text, pos, table, mx)
+            if k is not None and k[1] >= nm.end():
+                return False
+    if pool is not None and pool.has(_bare_arr_type(name), name):
+        return True         # the name already lives in the array group: an array element
     if pool is not None and pool.has(_bare_type(name), name):
         return False        # already a plain variable in the pool: 'name(' is that variable followed by a group
-    if name in _CURRENT_DECLARED_DEFFN or name in _USER_PROC_NAMES or name in _BUILTIN_BARE_ARRAYS:
-        return False
-    if name in ("tab", "spc", "at") and not (_PRINT_STMT and paren_depth == 0):
-        return True
-    for table, mx in ((PFT_TEXT_TO_CODE, _MAX_PFT_WORD_LEN), (SFT_TEXT_TO_CODE, _MAX_SFT_WORD_LEN)):
-        k = _try_match_keyword(text, pos, table, mx)
-        if k is not None and k[1] >= nm.end():
-            return False
     return True
 
 
@@ -805,7 +806,7 @@ _LIT_THEN_OP_RE = re.compile(r"\s*(?:[-+*/^=<>;\\]|(?:AND|OR|XOR|MOD|DIV|EQV|IMP
 _BRACE_FIRST = False   # tokenizing the address of a memory-write statement CARD{addr}=...
 _CASE_MODE = False   # encoding a CASE line: short string literals use the 4-byte form
 _NEG_INT_ARG_RE = re.compile(
-    r"(?:\bL:|\bW:|\bMALLOC\(|\b(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|~\s*(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|\b(?:KBSHIFT|MENU|SYSCONF|MXALLOC)\(|\bC:[A-Za-z_][A-Za-z0-9_.]*[%&|!#]?\(|\b(?:AND|OR|XOR|INP|FSFIRST|MUL|DIV)\((?:(?:[^()]|\((?:[^()]|\([^()]*\))*\))*,)?|\b(?:MKL|MKI|CHR|STR)\$\(|\b(?:LEFT|RIGHT|MID|STR)\$\((?:[^()]|\([^()]*\))*,\s*|\b(?:RELSEEK|SEEK)\s*#\s*\d+\s*,\s*|\b[A-Za-z]+_[A-Za-z0-9_]*\((?:(?:[^()]|\([^()]*\))*,)?)\s*$",
+    r"(?:\bL:|\bW:|\bMALLOC\(|\b(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|~\s*(?:XBIOS|GEMDOS|BIOS)\((?:(?:[^()]|\([^()]*\))*,)?|\b(?:KBSHIFT|MENU|SYSCONF|MXALLOC|BYTE)\(|\bC:[A-Za-z_][A-Za-z0-9_.]*[%&|!#]?\(|\b(?:AND|OR|XOR|INP|FSFIRST|MUL|DIV|ADD|SUB)\((?:(?:[^()]|\((?:[^()]|\([^()]*\))*\))*,)?|\b(?:MKL|MKI|CHR|STR)\$\(|\b(?:LEFT|RIGHT|MID|STR)\$\((?:[^()]|\([^()]*\))*,\s*|\b(?:RELSEEK|SEEK)\s*#\s*\d+\s*,\s*|\b[A-Za-z]+_[A-Za-z0-9_]*\((?:(?:[^()]|\([^()]*\))*,)?)\s*$",
     re.IGNORECASE,
 )
 _STMT_ARGS_MODE = False   # tokenizing the argument list of a plain keyword statement
@@ -1201,7 +1202,8 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     and text[:pos].strip() == ""):
                 first_lit_op = True       # seeded start-of-expression hex ('FOR .. TO &H777 STEP n')
             elif (base in (16, 8, 2) and out and out[-1] == 30
-                    and text[:pos].rstrip().endswith("-")):
+                    and text[:pos].rstrip().endswith("-")
+                    and text[:pos].rstrip()[:-1].rstrip()[-1:] not in ("<", ">", "=")):     # after a comparison it stays an integer (PIC_LOAD)
                 # '-&H40000' as a float-function argument: opcode 30 + the hex packed float
                 first_lit_op = True
                 was_binary_arith_op = True
@@ -1711,7 +1713,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                               or _AFTER_RANGE_WORD_RE.search(text[:pos].rstrip())
                               or (text[pos:kw[1]].upper() in ("STEP", "AS", "IF") and text[kw[1]:end].strip() == "")
                               or re.match(r"\s*[*/^)]", text[kw[1]:end])
-                              or (text[pos:kw[1]].upper() in ("OFF", "AS", "OFFSET") and re.match(r"\s*[<>=+\-*/^),]", text[kw[1]:end]))
+                              or (text[pos:kw[1]].upper() in ("OFF", "AS", "OFFSET", "IF") and re.match(r"\s*[<>=+\-*/^),]", text[kw[1]:end]))
                               or (text[pos:kw[1]].upper() == "OFF" and text[kw[1]:end].strip() == "" and pool.has(_bare_type("off"), "off")))))):
             kw = None             # statement-only word where an operand is expected is an ordinary variable (3.6TT editor: IF button<>FALSE)
         kw_len = (kw[1] - pos) if kw is not None else -1
@@ -5753,7 +5755,7 @@ def _match_leading_keyword(body: str) -> tuple[int, int] | None:
             continue
         if upper == kw or upper.startswith(kw + " "):
             return _SIMPLE_KEYWORDS[kw], len(kw)
-        if upper.startswith(kw + "(") and kw in _PAREN_ARG_KEYWORDS:
+        if upper.startswith(kw + "(") and kw in _PAREN_ARG_KEYWORDS and kw.lower() not in _USER_PROC_NAMES:
             return _SIMPLE_KEYWORDS[kw], len(kw)   # 'ERROR(7)': keyword followed by a grouped expression
     return None
 
