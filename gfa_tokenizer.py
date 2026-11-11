@@ -467,6 +467,25 @@ def _numeric_first_arg(arg: str) -> bool:
     return False
 
 
+_CHAN_STMT_RE = re.compile(r"^(CLOSE|CLS|RECORD|GET|PUT|INPUT)\s+(.+)$", re.IGNORECASE)
+
+
+def _implicit_channel(body: str) -> str:
+    """The editors insert the channel '#' themselves: CLOSE a% -> CLOSE #a%, GET 1 -> GET #1 (checked with both editors; GET/PUT take the
+    graphics form from 5/3 arguments up, INPUT only when a numeric literal leads a list)."""
+    m = _CHAN_STMT_RE.match(body)
+    if not m:
+        return body
+    kw, rest = m.group(1).upper(), m.group(2)
+    r = rest.lstrip()
+    if r.startswith("#") or r.startswith('"'):
+        return body
+    n = len(_split_top_level_commas(r))
+    if kw in ("CLOSE", "CLS", "RECORD") or (kw == "GET" and n < 5) or (kw == "PUT" and n < 3) or (kw == "INPUT" and n >= 2 and re.match(r"-?\d+\s*,", r)):
+        return m.group(1) + " #" + r
+    return body
+
+
 def _bare_arr_type(name: str) -> int:
     return _ARR_OF_SCALAR.get(_bare_type(name), 4)
 
@@ -3066,6 +3085,7 @@ def encode_line(
                     _rest = "#" + _rest                 # CLOSE x -> CLOSE #x
                 body = body.strip()[:len(_k)] + " " + _rest
                 break
+    body = _implicit_channel(body)
     if TOKENIZE_TARGET == "378" and re.match(r"[A-Za-z][A-Za-z0-9_.]*[%$&|!#]?\s*=", body):
         # 3.78 keywords that are not in 3.6 split a variable that starts with their name
         # ('superuser!=TRUE' -> SUPER user!=TRUE), as the 3.78 editor does
@@ -4456,6 +4476,8 @@ def encode_line(
             lcp = 592      # PRINT #ch,...: its own lcp, items without the numeric marker
         if lcp == 420 and re.match(r"^\s*[A-Za-z_][A-Za-z0-9_.]*\s*$", rest) and rest.strip().upper() != "NEXT":
             lcp = 424      # RESUME label
+        if lcp == 1432 and rest.lstrip().startswith("#"):
+            lcp = 1428     # CLIP #n
         if lcp == 1432 and re.search(r"\bTO\b", rest, re.IGNORECASE):
             lcp = 1436     # CLIP x,y TO x2,y2
         if lcp == 548 and rest.strip() and not re.match(r"\s*(GOSUB|BUTTON)\b", rest, re.IGNORECASE):
@@ -4616,6 +4638,9 @@ def encode_line(
                             out += _neg_plain_literal(chunk, len(out)) or tokenize_expr(chunk, 0, len(chunk), pool, array_open=True, base_off=len(out))
                             continue
                         out += (_neg_plain_literal(chunk, len(out)) if using_m is None and _pnext not in (";", "'") else None) or tokenize_expr(chunk, 0, len(chunk), pool, seed_binary_arith_op=using_m is not None or (_pnext in (";", "'") and chunk.strip().isdigit()))
+            elif lcp in (12, 16, 32, 64, 172, 196, 200, 204, 208) and (re.fullmatch(r"-?\d+(?:\.\d+)?", rest.strip()) or _RADIX_LIT_RE.match(rest)):
+                # a bare number as a condition is stored as a packed float (IF 1, WHILE 1, UNTIL 1, ...; both editors)
+                out += tokenize_expr(rest.strip(), 0, len(rest.strip()), pool, seed_force_float_literal=True)
             elif lcp == 840:
                 # DIM -- see _encode_dim_list's own docstring for why
                 # this can't just go through the generic tokenize_expr
@@ -5120,11 +5145,13 @@ def encode_line(
             elif lcp == 960 and re.match(r"^\s*-?\d+\s*$", rest):
                 _STMT_ARGS_MODE = False
                 out += tokenize_expr(rest.strip(), 0, len(rest.strip()), pool, seed_force_float_literal=True)
+            elif lcp == 960 and TOKENIZE_TARGET != "378" and _RADIX_LIT_RE.match(rest):     # VOID &H10: a packed hex float (both editors)
+                out += tokenize_expr(rest.strip(), 0, len(rest.strip()), pool, seed_force_float_literal=True)
             elif lcp in (960, 964) and TOKENIZE_TARGET == "378":  # VOID / ~ trap (GBE)
                 _STMT_ARGS_MODE = True
                 _TRAP_STMT_LCP_378 = lcp
                 try:
-                    if lcp == 960 and re.match(r"^\s*-?\d+\s*$", rest):
+                    if lcp == 960 and (re.match(r"^\s*-?\d+\s*$", rest) or _RADIX_LIT_RE.match(rest)):
                         # VOID <bare integer> is a float expression in 3.78 (0 -> b8,
                         # 5 -> dd 00 <packed float>; ed378 oracle), unlike '~5'.
                         _STMT_ARGS_MODE = False
