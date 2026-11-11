@@ -439,6 +439,8 @@ def _undeclared_bare_array_ref(nm, text: str, pos: int, end: int, paren_depth: i
     name = nm.group(0).lower()
     if name in _CURRENT_DECLARED_DEFFN or name in _BUILTIN_BARE_ARRAYS:
         return False
+    if re.search(r"(?:^|[^A-Za-z0-9_.$%&|!#])FN\s*$", text[:pos], re.IGNORECASE):
+        return False                  # FN name(...): the name is a function, not an array
     if not (name in ("tab", "spc", "at") and not (_PRINT_STMT and paren_depth == 0)):
         for table, mx in ((PFT_TEXT_TO_CODE, _MAX_PFT_WORD_LEN), (SFT_TEXT_TO_CODE, _MAX_SFT_WORD_LEN)):
             k = _try_match_keyword(text, pos, table, mx)
