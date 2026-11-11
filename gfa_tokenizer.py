@@ -825,6 +825,7 @@ _ON_MENU_EXPR_378 = False  # ON MENU args include float # expressions
 _PERSIST_FORCE_FLOAT = False  # seed_force_float_literal for whole expression
 _DECL_PARAMS_MODE = False  # tokenizing a PROCEDURE/FUNCTION parameter list
 _PRINT_STMT = False         # PRINT/LPRINT item list: TAB( SPC( AT( are print modifiers only here (elsewhere they are plain array names)
+_RADIX_LIT_RE = re.compile(r"^\s*&[HhOoXx][0-9A-Fa-f]+\s*$")
 _VARLIST_STMT = False       # READ / INPUT list: names are variable targets, so a DIM'd array beats a same-named function
 _DECL_NAMES_ONLY = False   # LOCAL list or PROCEDURE/FUNCTION formals: every name is a variable, never a keyword (time$, date$, timer)
 
@@ -1210,8 +1211,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     and text[:pos].strip() == ""):
                 first_lit_op = True       # seeded start-of-expression hex ('FOR .. TO &H777 STEP n')
             elif (base in (16, 8, 2) and out and out[-1] == 30
-                    and text[:pos].rstrip().endswith("-")
-                    and text[:pos].rstrip()[:-1].rstrip()[-1:] not in ("<", ">", "=")):     # after a comparison it stays an integer (PIC_LOAD)
+                    and text[:pos].rstrip().endswith("-")):
                 # '-&H40000' as a float-function argument: opcode 30 + the hex packed float
                 first_lit_op = True
                 was_binary_arith_op = True
@@ -3936,7 +3936,7 @@ def encode_line(
                 out += tokenize_expr(
                     start_expr, 0, len(start_expr), pool,
                     array_open=True,
-                    seed_zero_filler=(type_ != 8),
+                    seed_zero_filler=(type_ != 8 and not _RADIX_LIT_RE.match(start_expr)),      # a hex/octal/binary start keeps the pair's even code as filler (cb ca)
                 )
             out.append(PFT_TEXT_TO_CODE["TO"])
             # TO's own value uses pft 223 (the same "right after a binary
@@ -3950,7 +3950,10 @@ def encode_line(
             # 10' (no STEP): TO's value (10) is 'c8 00 00 00 0a', NOT
             # pft 223 -- applying this unconditionally regressed that
             # case, so it's gated on step_expr being present.
-            out += (_neg_plain_literal(to_expr, len(out)) if step_expr is None else None) or tokenize_expr(to_expr, 0, len(to_expr), pool, seed_binary_arith_op=step_expr is not None, assume_not_first=step_expr is None)
+            if _RADIX_LIT_RE.match(to_expr):
+                out += tokenize_expr(to_expr, 0, len(to_expr), pool, seed_force_float_literal=True)       # a hex/octal/binary TO bound is always a packed float (3.6TT E + real files)
+            else:
+             out += (_neg_plain_literal(to_expr, len(out)) if step_expr is None else None) or tokenize_expr(to_expr, 0, len(to_expr), pool, seed_binary_arith_op=step_expr is not None, assume_not_first=step_expr is None)
             if step_expr is not None:
                 out.append(PFT_TEXT_TO_CODE["STEP"])
                 # STEP's own value is a plain integer, sign baked directly
