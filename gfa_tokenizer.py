@@ -5977,12 +5977,68 @@ _378_DETECT_PATTERN = re.compile(
 )
 
 
+def _load_dialect_data():
+    import json
+    p = Path(__file__).resolve().parent / 'gfa_dialect_data.json'
+    try:
+        return json.load(open(p, encoding='utf-8'))
+    except OSError:
+        return {'only378_statements': []}
+
+
+_DIALECT = None
+_DET_RE = None
+
+
+def _detection_patterns():
+    """Exact-form patterns for what only the 3.78 editor knows (all checked against the real 3.6TT E editor, which reads each of them
+    as an ordinary name): call forms 'NAME(' must have the paren directly after the name, constants are matched bare."""
+    global _DIALECT, _DET_RE
+    if _DET_RE is None:
+        _DIALECT = _load_dialect_data()
+        keys = [k for k in list(_NEW378_PFT) + list(_NEW378_SFT) if k[:1].isalpha()]
+        call = sorted({k[:-1].lower() for k in keys if k.endswith('(') and len(k) > 1}, key=len, reverse=True)
+        bare = sorted({k.lower() for k in keys if not k.endswith('(') and k.replace('_', '').replace('.', '').replace('$', '').isalnum()}, key=len, reverse=True)
+        stm = sorted({k.lower() for k in _DIALECT['only378_statements'] if k.replace('_', '').replace('.', '').replace('$', '').replace('%', '').replace('&', '').replace('!', '').replace('|', '').isalnum()}, key=len, reverse=True)
+        pre = r'(?<![A-Za-z0-9_.$%&|!#@])'
+        _DET_RE = (
+            re.compile(pre + '(' + '|'.join(re.escape(n) for n in call) + r')\(', re.IGNORECASE),
+            re.compile(pre + '(' + '|'.join(re.escape(n) for n in bare) + r')(?![A-Za-z0-9_.$%&|!#(])', re.IGNORECASE),
+            re.compile(r'^\s*>?\s*(' + '|'.join(re.escape(n) for n in stm) + r')(?![A-Za-z0-9_.$%&|!#(])', re.IGNORECASE | re.MULTILINE),
+        )
+    return _DET_RE
+
+
+def _uses_378_expression_names(text: str, bare: bool = False) -> list[str]:
+    """3.78-only statements, functions and constants the listing uses as such: a name (in its exact 3.78 form) that the listing
+    never declares as its own variable, array or procedure (a user symbol with that spelling is ordinary 3.6 code and the 3.78 editor
+    reads it the same). Returns the offending names (sorted); empty when the listing is 3.6-compatible."""
+    call_re, bare_re, stm_re = _detection_patterns()
+    code = []
+    for ln in text.split(chr(10)):
+        t = re.sub(r'"[^"]*"', '""', ln)                       # string literals
+        t = re.sub(r"^\s*(?:'|REM|!|DATA).*$", "", t, flags=re.IGNORECASE)      # comment / DATA lines
+        t = re.sub(r"\s[!'].*$", "", t)                         # trailing comments
+        code.append(t)
+    body = chr(10).join(code)
+    declared = set()
+    for m in re.finditer(r"(?:^|[\s,(:])([A-Za-z_][A-Za-z0-9_.]*)[%$&|!#]?\s*(?:\([^()]*\))?\s*=(?!=)", body, re.MULTILINE):
+        declared.add(m.group(1).lower())                           # assignment targets, FOR variables, array elements
+    for m in re.finditer(r"^\s*>?\s*(?:PROCEDURE|FUNCTION|DEFFN|LOCAL|DIM|FOR)\s+(.*)$", body, re.IGNORECASE | re.MULTILINE):
+        for n in re.findall(r"[A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?", m.group(1)):
+            declared.add(n.lower())                                # with its sigil (replace$) ...
+            declared.add(n.rstrip("%$&|!#").lower())                 # ... and without
+    # bare constants (CURDIR$, CMDLINE$ ...) are weak evidence: real 3.6 files use those spellings as their own variables
+    found = {m.group(1).lower() for rx in ((call_re, bare_re, stm_re) if bare else (call_re, stm_re)) for m in rx.finditer(body)}
+    return sorted(found - declared)
+
+
 def listing_needs_378_target(text: str) -> bool:
     """Heuristic: GBE-only statement names present (not a guarantee)."""
     cut = text.find("\x1a")
     if cut != -1 and text[cut:].strip("\x1a \r\n\t ") == "":     # only a trailing Ctrl-Z is the DOS end-of-file mark
         text = text[:cut]
-    return _378_DETECT_PATTERN.search(text) is not None
+    return bool(_uses_378_expression_names(text))
 
 
 def resolve_tokenize_profile(profile: str, text: str) -> str:
