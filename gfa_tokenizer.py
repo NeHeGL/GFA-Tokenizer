@@ -661,6 +661,8 @@ def _try_match_keyword(text: str, pos: int, table: dict[str, int], max_len: int)
         key = cand.upper() if cand[:1].isalpha() else cand
         if key not in table:
             continue
+        if TOKENIZE_TARGET != "378" and ((table is PFT_TEXT_TO_CODE and key in _NEW378_PFT) or (table is SFT_TEXT_TO_CODE and key in _NEW378_SFT)):
+            continue          # the real 3.6TT E editor reads every 3.78-only name as a plain name (checked for all 911)
         # Word-boundary check only makes sense when the candidate's own
         # last character is itself alphanumeric (a "word" ending, like
         # "OR") -- many SFT/function-name entries end in a literal '('
@@ -1495,7 +1497,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             zero_filler = True
             last_was_string = False
             last_was_string_literal = False
-            just_saw_value = True
+            just_saw_value = False         # the "(" just opened: a leading "-" is unary (sigil arrays do the same)
             continue
         if was_c:
             cm = re.match(r"([A-Za-z_][A-Za-z0-9_.]*)([#$%!&|])?", text[pos:end])
@@ -3950,7 +3952,7 @@ def encode_line(
             # 10' (no STEP): TO's value (10) is 'c8 00 00 00 0a', NOT
             # pft 223 -- applying this unconditionally regressed that
             # case, so it's gated on step_expr being present.
-            if _RADIX_LIT_RE.match(to_expr):
+            if _RADIX_LIT_RE.match(to_expr) and step_expr is not None:
                 out += tokenize_expr(to_expr, 0, len(to_expr), pool, seed_force_float_literal=True)       # a hex/octal/binary TO bound is always a packed float (3.6TT E + real files)
             else:
              out += (_neg_plain_literal(to_expr, len(out)) if step_expr is None else None) or tokenize_expr(to_expr, 0, len(to_expr), pool, seed_binary_arith_op=step_expr is not None, assume_not_first=step_expr is None)
