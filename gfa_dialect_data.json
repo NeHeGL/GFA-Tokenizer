@@ -564,5 +564,17 @@
   "SQR",
   "TAN",
   "TRUNC"
+ ],
+ "implicit_hash_36": [
+  "INFOW",
+  "OPENW",
+  "TITLEW"
+ ],
+ "implicit_hash_378": [
+  "ENDSEEK",
+  "INFOW",
+  "OPENW",
+  "STRPOKE",
+  "TITLEW"
  ]
 }

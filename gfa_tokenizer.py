@@ -468,12 +468,17 @@ def _numeric_first_arg(arg: str) -> bool:
     return False
 
 
-_CHAN_STMT_RE = re.compile(r"^(CLOSE|CLS|RECORD|GET|PUT|INPUT)\s+(.+)$", re.IGNORECASE)
+_CHAN_STMT_RE = re.compile(r"^(CLOSE|CLS|RECORD|GET|PUT|INPUT|BGET|BPUT)\s+(.+)$", re.IGNORECASE)
+_HASH_STMT_RE = re.compile(r"^(ENDSEEK|STRPOKE)\s+#(.*)$", re.IGNORECASE)      # statements whose own script supplies the channel # (tools/build_dialect_data.py: implicit_hash_*)
 
 
 def _implicit_channel(body: str) -> str:
     """The editors insert the channel '#' themselves: CLOSE a% -> CLOSE #a%, GET 1 -> GET #1 (checked with both editors; GET/PUT take the
     graphics form from 5/3 arguments up, INPUT only when a numeric literal leads a list)."""
+    if TOKENIZE_TARGET == "378":
+        hm = _HASH_STMT_RE.match(body)
+        if hm:
+            return hm.group(1) + " " + hm.group(2).lstrip()
     m = _CHAN_STMT_RE.match(body)
     if not m:
         return body
@@ -482,7 +487,7 @@ def _implicit_channel(body: str) -> str:
     if r.startswith("#") or r.startswith('"'):
         return body
     n = len(_split_top_level_commas(r))
-    if kw in ("CLOSE", "CLS", "RECORD") or (kw == "GET" and n < 5) or (kw == "PUT" and n < 3) or (kw == "INPUT" and n >= 2 and re.match(r"-?\d+\s*,", r)):
+    if kw in ("CLOSE", "CLS", "RECORD", "BGET", "BPUT") or (kw == "GET" and n < 5) or (kw == "PUT" and n < 3) or (kw == "INPUT" and n >= 2 and re.match(r"-?\d+\s*,", r)):
         return m.group(1) + " #" + r
     return body
 
@@ -1545,8 +1550,6 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             # lets these 8 names fall through to the normal keyword-
             # matching below, which resolves them correctly on its own.
             idx = pool.get_or_add(_bare_arr_type(nm.group(0)), nm.group(0))
-            if TOKENIZE_TARGET == "378" and _DEFFN_378_VALUE:
-                idx = 0
             if idx < 256:
                 out.append(224 + _bare_arr_type(nm.group(0)))
                 out.append(idx)
@@ -1905,7 +1908,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 just_saw_value = False
                 continue
             if (op_key == "+" and not just_saw_value and not _VRC_COPY_378
-                    and not re.search(r"[\w)}%&|!#$.]\s*$", text[:pos])
+                    and (not re.search(r"[\w)}%&|!#$.]\s*$", text[:pos]) or re.search(r"(?:^|[^A-Za-z0-9_.$%&|!#])(?:NOT|AND|OR|XOR|MOD|DIV|EQV|IMP)\s*$", text[:pos], re.IGNORECASE))
                     and not re.match(r"\s*\)", text[newpos:end])):       # '(+)' is a plain plus
                 out.append(29)        # unary plus (ed378: x#=+y# -> 1d e0 00)
                 force_float_literal = True     # '+5' operand is a float literal
@@ -2569,18 +2572,6 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 just_saw_value = True
                 star_addr = False
                 continue
-            if TOKENIZE_TARGET == "378" and (
-                _DECL_PARAMS_MODE
-                or _DEFFN_378_VALUE
-                or _CALL_ARG_MODE
-                or _ASSIGN_RHS_378
-                or _ON_MENU_ARGS_378
-            ):
-                # ed378: formal lists, DEFFN bodies, procedure-call
-                # actuals, and plain assignment RHS expressions all emit
-                # byte-sized pool index 0 per var-ref (names still land in
-                # the file pool for merge/save).
-                idx = 0
             _v378_addr_index = TOKENIZE_TARGET == "378" and star_addr
             _addr_prefixed = star_addr       # V:name$(i) is an address (a number), not a string
             last_was_string = type_ in STRING_VST_TYPES and not star_addr
@@ -3027,6 +3018,10 @@ def _function_opcode(matched: str, text: str, newpos: int, end: int, code: int) 
     key = matched.upper()
     spec = _ARGCOUNT_SPECS.get(key)
     if spec is None:
+        if key in ("MAX(", "MIN("):
+            _a = _call_args(text, newpos, end)
+            if _a and _expr_starts_string(_a[0]):
+                return PFT_CODE_OVERRIDE.get(key, code) + 1       # the string variant is the next opcode (MIN 117/118, MAX 119/120)
         return PFT_CODE_OVERRIDE.get(key, code)
     nargs = len(_call_args(text, newpos, end))
     base, maxextra, start = spec
@@ -4322,7 +4317,7 @@ def encode_line(
             if lcp is not None:
                 idx = pool.get_or_add(type_, name)
                 push16(out, lcp)
-                push16(out, 0 if TOKENIZE_TARGET == "378" else idx)
+                push16(out, idx)
                 rhs = let_rest[am.end() :]
                 bare_int_lit = None if type_ in (0, 3) else _try_bare_int_literal_rhs(rhs)
                 _ASSIGN_RHS_378 = TOKENIZE_TARGET == "378"
@@ -4441,7 +4436,7 @@ def encode_line(
         if lcp is not None:
             idx = pool.get_or_add(type_, name)
             push16(out, lcp)
-            push16(out, 0 if TOKENIZE_TARGET == "378" else idx)
+            push16(out, idx)
             rhs = body[m.end() :]
             bare_int_lit = None if type_ in (0, 3) else _try_bare_int_literal_rhs(rhs)
             _ASSIGN_RHS_378 = TOKENIZE_TARGET == "378"
