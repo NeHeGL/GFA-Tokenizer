@@ -918,9 +918,14 @@ def _innermost_paren_name(text: str, pos: int):
 def _in_array_subscript(text: str, pos: int) -> bool:
     """True when the innermost open '(' belongs to a sigil-suffixed array name (not a builtin)."""
     name = _innermost_paren_name(text, pos)
-    if not name or name[-1] not in "%&|!#$":
+    if not name:
         return False
     key = name.upper() + "("
+    if name[-1] not in "%&|!#$":
+        # a bare array element: the name is no function of this target (TAB( SPC( AT( count as arrays outside PRINT)
+        if name.upper() in ("TAB", "SPC", "AT") and not (_PRINT_STMT and True):
+            return True
+        return key not in PFT_TEXT_TO_CODE and key not in SFT_TEXT_TO_CODE and not name.upper() in _float_arg_funcs()
     return key not in PFT_TEXT_TO_CODE and key not in SFT_TEXT_TO_CODE
 
 
@@ -1945,6 +1950,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     and (
                         _NEG_INT_ARG_RE.search(text, 0, pos)
                         or _neg_plain_fn_re().search(text, 0, pos)
+                        or (_PRINT_STMT and re.search(r"(?<![A-Za-z0-9_])(?:AT|TAB|SPC)\(\s*$", text[:pos], re.IGNORECASE))     # PRINT modifiers take plain integers
                         or (_FORCE_NEG_INT and text[:pos].rstrip()[-1:] in ("", ","))
                         or (text[:pos].rstrip()[-1:] in ("(", ",") and _in_array_subscript(text, pos))
                         or (
