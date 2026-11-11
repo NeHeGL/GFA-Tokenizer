@@ -416,6 +416,38 @@ _NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*")
 # as the CONTRL-family's own read-path resolution just below.
 _FALLBACK_AS_ARRAY_NAMES = {"v_clsvwk"}   # FORM_ALERT( is the d0 9f function call (compiles with the 3.6TT compiler; the 3.78 editor agrees)
 
+# DEFINT/DEFFLT/DEFSTR/DEFBIT/DEFBYT/DEFWRD "a-z": the editor types every bare name by its first letter from this table,
+# which changes as the listing's DEFxxx lines are entered (tokenize_source resets it, encode_line applies each directive).
+_DEF_SUFFIX = {"FLT": "#", "STR": "$", "INT": "%", "BIT": "!", "BYT": "|", "WRD": "&"}
+_DEF_TYPE_BY_LETTER: dict[str, int] = {}
+_DEF_LINE_RE = re.compile(r'^\s*DEF(FLT|STR|INT|BIT|BYT|WRD)\s+"([^"]*)"', re.IGNORECASE)
+
+
+_ARR_OF_SCALAR = {0: 4, 1: 5, 2: 6, 3: 7, 8: 12, 9: 13}
+
+
+def _bare_arr_type(name: str) -> int:
+    return _ARR_OF_SCALAR.get(_bare_type(name), 4)
+
+
+def _bare_type(name: str) -> int:
+    return _DEF_TYPE_BY_LETTER.get(name[:1].upper(), 0)
+
+
+def _apply_def_directive(line: str) -> None:
+    m = _DEF_LINE_RE.match(line)
+    if not m:
+        return
+    t = SUFFIX_TO_TYPE[_DEF_SUFFIX[m.group(1).upper()]]
+    for part in m.group(2).split(","):
+        part = part.strip().upper()
+        mm = re.fullmatch(r"([A-Z])(?:\s*-\s*([A-Z]))?", part)
+        if not mm:
+            continue
+        lo, hi = mm.group(1), mm.group(2) or mm.group(1)
+        for c in range(ord(lo), ord(hi) + 1):
+            _DEF_TYPE_BY_LETTER[chr(c)] = t
+
 
 def parse_var_ref(text: str, pos: int) -> tuple[int, str, bool, int] | None:
     """If a variable reference starts at pos, returns (type, name, is_array,
@@ -453,7 +485,7 @@ def parse_var_ref(text: str, pos: int) -> tuple[int, str, bool, int] | None:
     # 'DIM atomgewicht(69)') needs its own fix elsewhere, gated to
     # contexts that are unambiguously a declaration, not simply reusing
     # this shared expression-level identifier parser.
-    return 0, name, False, p
+    return _bare_type(name), name, False, p
 
 
 
@@ -1102,7 +1134,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             elif (TOKENIZE_TARGET == "378" and base in (16, 8, 2) and was_binary_arith_op
                     and text[:pos].strip() == ""):
                 first_lit_op = True       # seeded start-of-expression hex ('FOR .. TO &H777 STEP n')
-            elif (TOKENIZE_TARGET == "378" and base in (16, 8, 2) and out and out[-1] == 30
+            elif (base in (16, 8, 2) and out and out[-1] == 30
                     and text[:pos].rstrip().endswith("-")
                     and text[:pos].rstrip()[:-1].rstrip()[-1:] in ("(", ",")
                     and _enclosing_float_ctx(text, pos)):
@@ -1371,14 +1403,14 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             # form 'd0 16', not an array reference) -- this exclusion
             # lets these 8 names fall through to the normal keyword-
             # matching below, which resolves them correctly on its own.
-            idx = pool.get_or_add(4, nm.group(0))
+            idx = pool.get_or_add(_bare_arr_type(nm.group(0)), nm.group(0))
             if TOKENIZE_TARGET == "378" and _DEFFN_378_VALUE:
                 idx = 0
             if idx < 256:
-                out.append(224 + 4)
+                out.append(224 + _bare_arr_type(nm.group(0)))
                 out.append(idx)
             else:
-                out.append(240 + 4)
+                out.append(240 + _bare_arr_type(nm.group(0)))
                 push16(out, idx)
             pos = nm.end() + 1
             pstack.append(None)
@@ -1392,7 +1424,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
         if was_c:
             cm = re.match(r"([A-Za-z_][A-Za-z0-9_.]*)([#$%!&|])?", text[pos:end])
             if cm:
-                ctype = SUFFIX_TO_TYPE[cm.group(2)] if cm.group(2) else 0
+                ctype = SUFFIX_TO_TYPE[cm.group(2)] if cm.group(2) else _bare_type(cm.group(1))
                 idx = pool.get_or_add(ctype, cm.group(1))
                 if idx < 256:
                     out.append(224 + ctype)
@@ -2866,6 +2898,7 @@ def encode_line(
     global _CURRENT_DECLARED_ARRAYS, _CURRENT_DECLARED_DEFFN
     _CURRENT_DECLARED_ARRAYS = frozenset(declared_arrays)
     _CURRENT_DECLARED_DEFFN = frozenset(declared_deffn)
+    _apply_def_directive(text)
     stripped = text.strip()
     stripped = _normalize_keyword_alias(stripped)
     body = stripped
@@ -3756,7 +3789,7 @@ def encode_line(
         # No suffix: Float is GFA-Basic's documented default variable
         # type ("As this is the default type, no postfix is necessary"),
         # so a bare loop variable is an ordinary type-0 float.
-        type_ = SUFFIX_TO_TYPE.get(sigil) if sigil else 0
+        type_ = SUFFIX_TO_TYPE.get(sigil) if sigil else _bare_type(name)
         if step_expr is None:
             lcp = FOR_NO_STEP_LCP.get(type_) if type_ is not None else None
         else:
@@ -3828,7 +3861,7 @@ def encode_line(
     )
     if m:
         name, sigil, start_expr, to_expr = m.groups()
-        type_ = SUFFIX_TO_TYPE.get(sigil) if sigil else 0
+        type_ = SUFFIX_TO_TYPE.get(sigil) if sigil else _bare_type(name)
         lcp = FOR_DOWNTO_LCP.get(type_) if type_ is not None else None
         if lcp is not None:
             idx = pool.get_or_add(type_, name)
@@ -3844,7 +3877,7 @@ def encode_line(
     m = re.match(r"^NEXT(\s+([A-Za-z_][A-Za-z0-9_.]*)([#$%!&|])?)?\s*$", body, re.IGNORECASE)
     if m and m.group(2):
         name, sigil = m.group(2), m.group(3)
-        type_ = SUFFIX_TO_TYPE.get(sigil) if sigil else 0
+        type_ = SUFFIX_TO_TYPE.get(sigil) if sigil else _bare_type(name)
         lcp = NEXT_LCP.get(type_) if type_ is not None else None
         if lcp is not None:
             idx = pool.get_or_add(type_, name)
@@ -3879,8 +3912,8 @@ def encode_line(
     )
     if m and m.group(2).lower() in declared_arrays:
         kw, name, index_expr = m.group(1).upper(), m.group(2), m.group(3)
-        lcp = (ARRAY_INC_LCP if kw == "INC" else ARRAY_DEC_LCP)[4]
-        idx = pool.get_or_add(4, name)
+        lcp = (ARRAY_INC_LCP if kw == "INC" else ARRAY_DEC_LCP)[_bare_arr_type(name)]
+        idx = pool.get_or_add(_bare_arr_type(name), name)
         push16(out, lcp)
         push16(out, idx)
         out += tokenize_expr(index_expr, 0, len(index_expr), pool, array_open=True)
@@ -3893,7 +3926,7 @@ def encode_line(
     )
     if m:
         kw, name, sigil = m.group(1).upper(), m.group(2), m.group(3)
-        type_ = SUFFIX_TO_TYPE.get(sigil) if sigil else 0
+        type_ = SUFFIX_TO_TYPE.get(sigil) if sigil else _bare_type(name)
         lcp = (INC_LCP if kw == "INC" else DEC_LCP).get(type_) if type_ is not None else None
         if lcp is not None:
             idx = pool.get_or_add(type_, name)
@@ -3936,8 +3969,8 @@ def encode_line(
     if m and m.group(2).lower() in declared_arrays:
         kw, name, index_expr, value_expr = m.groups()
         kw = kw.upper()
-        lcp = ARRAY_ARITH_LCP.get(kw, {})[4]
-        idx = pool.get_or_add(4, name)
+        lcp = ARRAY_ARITH_LCP.get(kw, {})[_bare_arr_type(name)]
+        idx = pool.get_or_add(_bare_arr_type(name), name)
         push16(out, lcp)
         push16(out, idx)
         out += tokenize_expr(index_expr, 0, len(index_expr), pool, array_open=True)
@@ -3952,7 +3985,7 @@ def encode_line(
     )
     if m:
         kw, name, sigil, value_expr = m.group(1).upper(), m.group(2), m.group(3), m.group(4)
-        type_ = SUFFIX_TO_TYPE.get(sigil) if sigil else 0
+        type_ = SUFFIX_TO_TYPE.get(sigil) if sigil else _bare_type(name)
         lcp = ARITH_STMT_LCP.get(kw, {}).get(type_) if type_ is not None else None
         if lcp is not None:
             idx = pool.get_or_add(type_, name)
@@ -4043,13 +4076,13 @@ def encode_line(
     m = re.match(r"^([A-Za-z_][A-Za-z0-9_.]*)\((.*?)\)\s*=(.*)$", body)
     if m and m.group(1).lower() in declared_arrays:
         name, index_expr, rhs = m.groups()
-        lcp = ARRAY_ASSIGN_LCP[4]
-        idx = pool.get_or_add(4, name)
+        lcp = ARRAY_ASSIGN_LCP[_bare_arr_type(name)]
+        idx = pool.get_or_add(_bare_arr_type(name), name)
         push16(out, lcp)
         push16(out, idx)
         out += tokenize_expr(index_expr, 0, len(index_expr), pool, array_open=True)
         out.append(PFT_TEXT_TO_CODE[")="])
-        out += _array_value(rhs, pool, 4, simple_index=_array_index_is_simple(index_expr), pos=len(out))
+        out += _array_value(rhs, pool, _bare_arr_type(name), simple_index=_array_index_is_simple(index_expr), pos=len(out))
         _append_comment(out, comment)
         return bytes(out)
 
@@ -4078,21 +4111,21 @@ def encode_line(
         bare_arr_m = re.match(r"^([A-Za-z_][A-Za-z0-9_.]*)\((.*?)\)\s*=(.*)$", let_rest)
         if bare_arr_m and bare_arr_m.group(1).lower() in declared_arrays:
             name, index_expr, rhs = bare_arr_m.groups()
-            lcp = LET_ARRAY_ASSIGN_LCP[4]
-            idx = pool.get_or_add(4, name)
+            lcp = LET_ARRAY_ASSIGN_LCP[_bare_arr_type(name)]
+            idx = pool.get_or_add(_bare_arr_type(name), name)
             push16(out, lcp)
             push16(out, idx)
             out += tokenize_expr(index_expr, 0, len(index_expr), pool, array_open=True)
             out.append(PFT_TEXT_TO_CODE[")="])
             out += _array_value(
-                rhs, pool, 4, simple_index=_array_index_is_simple(index_expr), pos=len(out)
+                rhs, pool, _bare_arr_type(name), simple_index=_array_index_is_simple(index_expr), pos=len(out)
             )
             _append_comment(out, comment)
             return bytes(out)
         am = _ASSIGN_RE.match(let_rest)
         if am and (not am.group(2) or am.group(2) in SUFFIX_TO_TYPE):
             name, sigil = am.group(1), am.group(2)
-            type_ = SUFFIX_TO_TYPE[sigil] if sigil else 0
+            type_ = SUFFIX_TO_TYPE[sigil] if sigil else _bare_type(name)
             lcp = LET_ASSIGN_LCP.get(type_)
             if lcp is not None:
                 idx = pool.get_or_add(type_, name)
@@ -4211,7 +4244,7 @@ def encode_line(
     m = _ASSIGN_RE.match(body)
     if m and (not m.group(2) or m.group(2) in SUFFIX_TO_TYPE):
         name, sigil = m.group(1), m.group(2)
-        type_ = SUFFIX_TO_TYPE[sigil] if sigil else 0
+        type_ = SUFFIX_TO_TYPE[sigil] if sigil else _bare_type(name)
         lcp = ASSIGN_LCP.get(type_)
         if lcp is not None:
             idx = pool.get_or_add(type_, name)
@@ -5473,7 +5506,7 @@ def _encode_dim_list(rest: str, pool: IdentPool, base: int | None = None) -> byt
             out += tokenize_expr(stripped, 0, len(stripped), pool)
             continue
         name, sigil, dims = m.groups()
-        type_ = SUFFIX_TO_TYPE[sigil + "("] if sigil else 4
+        type_ = SUFFIX_TO_TYPE[sigil + "("] if sigil else _bare_arr_type(name)
         idx = pool.get_or_add(type_, name)
         if idx < 256:
             out.append(224 + type_)
@@ -5824,6 +5857,7 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
     cut = text.find("\x1a")
     if cut != -1:
         text = text[:cut]
+    _DEF_TYPE_BY_LETTER.clear()
     pool = IdentPool()
     # Optional variable-table pre-seed (--var-order): the compiler allocates a5 slots by type group and, inside a group, by the
     # order of the editor's name list.  A program whose original author's table order differs from the text order (variables
