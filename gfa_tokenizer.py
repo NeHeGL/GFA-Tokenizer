@@ -5177,7 +5177,7 @@ def encode_line(
                     out.append(_oi)
                 else:
                     out.append(240)
-                    out += [_oi >> 8, _oi & 0xFF]
+                    push16(out, _oi)
             elif lcp == 504:
                 _og = re.match(r"^(.+?)\s+GOSUB\s+(.+)$", rest, re.IGNORECASE)
                 if _og:
@@ -5196,7 +5196,7 @@ def encode_line(
                             out.append(_ti)
                         else:
                             out.append(240 + 11)
-                            out += [_ti >> 8, _ti & 0xFF]
+                            push16(out, _ti)
                 else:
                     _STMT_ARGS_MODE = True
                     try:
