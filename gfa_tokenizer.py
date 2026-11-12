@@ -3198,6 +3198,12 @@ def encode_line(
                 body = body.strip()[:len(_k)] + " " + _rest
                 break
     body = _implicit_channel(body)
+    # Both editors read 'ON ERROR name' / 'ON BREAK name' (a bare handler name, not a number or a
+    # keyword) as 'ON ERROR GOSUB name'; 'ON ERROR CONT' therefore means a handler called CONT.
+    _m_on = re.match(r"(ON\s+(?:ERROR|BREAK))\s+([A-Za-z_][A-Za-z0-9_.]*)\s*$", body.strip(), re.IGNORECASE)
+    if _m_on and _m_on.group(2).upper() not in ("GOSUB", "OFF") and not (
+            _m_on.group(1).upper().endswith("BREAK") and _m_on.group(2).upper() == "CONT"):
+        body = _m_on.group(1) + " GOSUB " + _m_on.group(2)
     if TOKENIZE_TARGET == "378" and re.match(r"[A-Za-z][A-Za-z0-9_.]*[%$&|!#]?\s*=", body):
         # 3.78 keywords that are not in 3.6 split a variable that starts with their name
         # ('superuser!=TRUE' -> SUPER user!=TRUE), as the 3.78 editor does
