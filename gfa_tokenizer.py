@@ -1990,6 +1990,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                         or _neg_plain_fn_re().search(text, 0, pos)
                         or (_PRINT_STMT and re.search(r"(?<![A-Za-z0-9_])(?:AT|TAB|SPC)\(\s*$", text[:pos], re.IGNORECASE))     # PRINT modifiers take plain integers
                         or (_FORCE_NEG_INT and text[:pos].rstrip()[-1:] in ("", ","))
+                        or re.search(r"(?:^|[\s,(])#\s*$", text[:pos])       # CLS/CLOSE/GET/PUT #-1: a channel number is a plain integer
                         or (text[:pos].rstrip()[-1:] in ("(", ",") and _in_array_subscript(text, pos))
                         or (
                             (_CALL_ARG_MODE or _STMT_ARGS_MODE)
@@ -2360,6 +2361,18 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             else:
                 out.append(208)
                 out.append(_sft_variant(matched_upper, text, newpos, end, code))
+            if matched_upper == "SUBPTR(":
+                # SUBPTR(name) takes a procedure name: the editor stores a label/procedure-pool reference (type 11)
+                _sm = re.match(r"\s*([A-Za-z_][A-Za-z0-9_.]*)\s*(?=\))", text[newpos:end])
+                if _sm:
+                    _si = pool.get_or_add(11, _sm.group(1))
+                    if _si < 256:
+                        out.append(224 + 11)
+                        out.append(_si)
+                    else:
+                        out.append(240 + 11)
+                        push16(out, _si)
+                    newpos += _sm.end()
             last_was_string = matched_upper.rstrip("(").endswith("$")
             last_was_string_literal = False
             if matched_upper.endswith("("):          # a "{" never counted: its "}" has no matching decrement
@@ -4689,6 +4702,11 @@ def encode_line(
             lcp = 1600 if rest.strip().endswith("()") else 1604
         if lcp == 1572 and rest.strip():
             lcp = 1576       # RUN with an argument
+        if TOKENIZE_TARGET == "378" and lcp in (1968, 2904, 2704) and rest.strip():
+            # 3.78 statements whose code steps by 4 with each further argument (real editor, MT378.GFA):
+            # VPUT 3 args = 1968, 4 = 1972; STRUCT.GET% 2 args = 2904, 3 = 2908, 4 = 2912, 5 = 2916
+            _na = len(_split_top_level_commas(rest))
+            lcp = lcp + 4 if lcp == 2704 else lcp + 4 * max(0, _na - (3 if lcp == 1968 else 2))
         push16(out, lcp)
         if lcp == 240 and not rest.strip():
             push16(out, 0)       # bare CLR/clr — editor's 00f0 0000 46
