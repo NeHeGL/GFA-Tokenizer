@@ -2758,6 +2758,7 @@ for _t, _base in FOR_NO_STEP_LCP.items():
     for _o in (0, 4, 8):
         _FOR_VARIANT_OFFSET[_base + _o] = _o
 _NEXT_BASE_LCPS = set(NEXT_LCP.values())
+NEXT_VARIANT_FROM_FOR = False   # listing import writes the base NEXT lcp (see _post_fix_content)
 
 # Simple no-argument / fixed-text statements: matched directly against
 # GFALCT text, no special header beyond the keyword itself.
@@ -6100,7 +6101,9 @@ def fixup_encoded_line(
             for_stack.append(_l)
         elif _l in _NEXT_BASE_LCPS and for_stack:
             _off = _FOR_VARIANT_OFFSET.get(for_stack.pop(), 0)
-            if _off:
+            # The real editors' Merge/ASCII import keeps the BASE NEXT lcp for STEP/DOWNTO loops (T01, 3.60TT E: 10 of 10).
+            # Saved files hold the +4/+8 variant 75-95% of the time, but that comes from typing the lines interactively.
+            if _off and NEXT_VARIANT_FROM_FOR:
                 content = bytes(((_l + _off) >> 8, (_l + _off) & 255)) + content[2:]
     _ms = re.match(r"^\s*(SELECT|SWITCH)\s+(.*)$", line, re.IGNORECASE)
     if _ms:
