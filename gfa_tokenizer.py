@@ -3008,6 +3008,7 @@ def _split_trailing_comment(text: str) -> tuple[str, str | None]:
             re.search(r"[A-Za-z_][A-Za-z0-9_.]*$", text[:i]) is not None
             and re.search(r"&[HOX][0-9A-Fa-f]*$", text[:i], re.IGNORECASE) is None
             and re.search(r"(?<![A-Za-z0-9_.])(?:FALSE|TRUE)$", text[:i], re.IGNORECASE) is None   # constants take no sigil
+            and re.fullmatch(r"\s*(?:ELSE|ENDIF|DO|LOOP|REPEAT|WEND|ENDSELECT|ENDFUNC|DEFAULT|RETURN|ENDPROC)\s*", text[:i], re.IGNORECASE) is None   # a bare block keyword: ELSE!comment
         )
         if looks_like_sigil:
             continue
@@ -3435,10 +3436,10 @@ def encode_line(
     # 488 in what looks like the same per-sigil-type spacing this
     # project's other statement families use) that may cover a different
     # sigil; not guessed at here since there's no ground truth for it.
-    m = re.match(r"^\*([A-Za-z_][A-Za-z0-9_.]*)([%#])=(.*)$", body)
+    m = re.match(r"^\*([A-Za-z_][A-Za-z0-9_.]*)([%#]?)=(.*)$", body)
     if m:
         name, _sig, value_expr = m.groups()
-        _ptype = 2 if _sig == "%" else 0
+        _ptype = 2 if _sig == "%" else (0 if _sig == "#" else _bare_type(name))     # no sigil: the default type (REAL unless DEFxxx says otherwise)
         idx = pool.get_or_add(_ptype, name)
         push16(out, 488 if _expr_starts_string(value_expr.lstrip()) else 484)   # string RHS: 488 (ed36+ed378)
         # Byte-form when it fits, same as every other var-ref site (see
