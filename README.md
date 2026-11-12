@@ -24,6 +24,16 @@ Checked against a real GFA-BASIC 3.07E setup (2026-11-04):
 
 `--var-order FILE` pre-seeds the per-type identifier lists in a chosen order (the compiler hands out variable slots by that order). It only has an effect where the editor or compiler reads the stored table as is, which excludes the 3.07E editor.
 
+## Status and support level
+
+- **GFA-BASIC 3.60TT E and earlier (3.5x / 3.6): enhanced support.** This is the tested, default target. Output was checked line by line against the real 3.60TT E editor's own tokenizer (run under CPU emulation) and against hundreds of real editor-saved `.gfa` files.
+- **GBE 3.78: experimental support.** The 3.78 additions (new statements, functions, constants, and the 3.78 tokenization rules) follow the 3.78 editor's own routines, but have seen far less real-world testing than 3.6.
+- **One dialect per file, never mixed.** A listing is tokenized as 3.60TT E unless it uses syntax that only exists in 3.78 (auto-detected; force one with `--target 36` or `--target 378`). A 3.60 listing never receives 3.78 tokens, and a 3.78 listing is handled entirely by the 3.78 rules.
+- **Not byte-identical to the editor, by design:** editor session state a listing cannot carry (cut buffer, run-time storage size, stale partner-line pointers in headers), and the editor's silent repairs of invalid input (for example `ELSE 1`, `ON ERROR 1`, `NAME "s"`). Valid listings are the target.
+- **Known gaps:** a string argument to `CALL a%(b$)` and a numeric fourth argument to `ATEXT` differ from the editor; files saved by older editor builds or by other tools can differ; name-stripped or damaged `.gfa` files cannot be round-tripped.
+
+**This is a work in progress. Please report problems** (a listing that will not load, a `.gfa` the editor rejects or changes, or a listing that differs from what the editor produces), ideally with the `.lst` and the editor version, via the GitHub issue tracker.
+
 ## Requirements
 
 - Python 3.10+
