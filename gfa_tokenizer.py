@@ -5496,6 +5496,12 @@ def encode_line(
         _append_comment(out, comment)
         return bytes(out)
 
+    # Nothing else matched: "name(...)=expr" with a name that is no procedure or DEFFN is an element of an array the
+    # listing never DIMs; both editors tokenize it as an array assignment (as they do for the read side).
+    _um = re.match(r"^([A-Za-z_][A-Za-z0-9_.]*)\(.*\)\s*=", body)
+    if (_um and _um.group(1).lower() not in declared_arrays and _um.group(1).lower() not in _USER_PROC_NAMES
+            and _um.group(1).lower() not in declared_deffn and _um.group(1).lower() not in _CURRENT_DECLARED_DEFFN):
+        return encode_line(text, pool, set(declared_arrays) | {_um.group(1).lower()}, declared_deffn)
     raise GfaTokenizeError(f"unrecognized statement: {body!r}")
 
 
