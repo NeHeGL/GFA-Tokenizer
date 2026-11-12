@@ -4703,11 +4703,17 @@ def encode_line(
             lcp = 1600 if rest.strip().endswith("()") else 1604
         if lcp == 1572 and rest.strip():
             lcp = 1576       # RUN with an argument
-        if TOKENIZE_TARGET == "378" and lcp in (1968, 2904, 2704) and rest.strip():
+        if TOKENIZE_TARGET == "378" and lcp in (1968, 2904, 2704, 2868) and rest.strip():
             # 3.78 statements whose code steps by 4 with each further argument (real editor, MT378.GFA):
-            # VPUT 3 args = 1968, 4 = 1972; STRUCT.GET% 2 args = 2904, 3 = 2908, 4 = 2912, 5 = 2916
+            # VPUT 3 args = 1968, 4 = 1972; STRUCT.GET% 2 args = 2904, 3 = 2908, 4 = 2912, 5 = 2916;
+            # OB.SET_XYWH 4 args = 2868, 6 = 2872
             _na = len(_split_top_level_commas(rest))
-            lcp = lcp + 4 if lcp == 2704 else lcp + 4 * max(0, _na - (3 if lcp == 1968 else 2))
+            if lcp == 2704:
+                lcp += 4
+            elif lcp == 2868:
+                lcp += 4 if _na >= 6 else 0
+            else:
+                lcp += 4 * max(0, _na - (3 if lcp == 1968 else 2))
         push16(out, lcp)
         if lcp == 240 and not rest.strip():
             push16(out, 0)       # bare CLR/clr — editor's 00f0 0000 46
