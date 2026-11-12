@@ -3818,7 +3818,18 @@ def encode_line(
             _prev_cam = _CALL_ARG_MODE
             _CALL_ARG_MODE = True
             try:
-                out += tokenize_expr(_cargs, 0, len(_cargs), pool, base_off=len(out))
+                _cparts = _split_top_level_commas(_cargs)
+                if any(_expr_starts_string(_p) for _p in _cparts):
+                    # a string argument carries the 0x37 marker after the '(' or ',' (both editors)
+                    for _pi, _p in enumerate(_cparts):
+                        if _pi:
+                            out.append(PFT_TEXT_TO_CODE[","])
+                        _p = _p.strip()
+                        if _expr_starts_string(_p):
+                            out.append(0x37)
+                        out += tokenize_expr(_p, 0, len(_p), pool, base_off=len(out))
+                else:
+                    out += tokenize_expr(_cargs, 0, len(_cargs), pool, base_off=len(out))
             finally:
                 _CALL_ARG_MODE = _prev_cam
         out.append(PFT_TEXT_TO_CODE[")"])
@@ -4618,7 +4629,7 @@ def encode_line(
             lcp = 848
         if lcp == 588 and rest.lstrip().startswith("#"):
             lcp = 592      # PRINT #ch,...: its own lcp, items without the numeric marker
-        if lcp == 420 and re.match(r"^\s*[A-Za-z_][A-Za-z0-9_.]*\s*$", rest) and rest.strip().upper() != "NEXT":
+        if lcp == 420 and re.match(r"^\s*[A-Za-z0-9_][A-Za-z0-9_.]*\s*$", rest) and rest.strip().upper() != "NEXT":
             lcp = 424      # RESUME label
         if lcp == 1432 and rest.lstrip().startswith("#"):
             lcp = 1428     # CLIP #n
