@@ -28,7 +28,42 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
+import re as _re_std
+
+
+class _DotallRe:
+    """The standard re module with DOTALL as the default. A listing line can hold a bare LF inside a string literal (the editors
+    export it that way), and every pattern in this file must treat it as an ordinary character."""
+
+    def __getattr__(self, name):
+        return getattr(_re_std, name)
+
+    def compile(self, pattern, flags=0):
+        return _re_std.compile(pattern, flags | _re_std.S)
+
+    def match(self, pattern, string, flags=0):
+        return _re_std.match(pattern, string, flags | _re_std.S)
+
+    def search(self, pattern, string, flags=0):
+        return _re_std.search(pattern, string, flags | _re_std.S)
+
+    def fullmatch(self, pattern, string, flags=0):
+        return _re_std.fullmatch(pattern, string, flags | _re_std.S)
+
+    def sub(self, pattern, repl, string, count=0, flags=0):
+        return _re_std.sub(pattern, repl, string, count, flags | _re_std.S)
+
+    def findall(self, pattern, string, flags=0):
+        return _re_std.findall(pattern, string, flags | _re_std.S)
+
+    def finditer(self, pattern, string, flags=0):
+        return _re_std.finditer(pattern, string, flags | _re_std.S)
+
+    def split(self, pattern, string, maxsplit=0, flags=0):
+        return _re_std.split(pattern, string, maxsplit, flags | _re_std.S)
+
+
+re = _DotallRe()
 import struct
 import sys
 from pathlib import Path
@@ -6205,12 +6240,15 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
     # comment and desyncing every subsequent line number in error
     # messages. Splitting only on the format's actual CRLF/LF convention
     # avoids this.
-    norm = text.replace("\r\n", "\n")
+    # A CRLF listing ends lines on CRLF only: a bare LF inside it is a character of a string literal (the editors export
+    # such strings that way, stadegas.gfa). A listing with no CRLF at all is split on LF.
+    _eol = "\r\n" if "\r\n" in text else "\n"
+    norm = text
     if norm == "":
         lines: list[str] = []
     else:
-        lines = norm.split("\n")
-        if norm.endswith("\n"):
+        lines = norm.split(_eol)
+        if norm.endswith(_eol):
             # A trailing newline shouldn't produce a phantom extra blank
             # line -- matches str.splitlines()'s own behavior, which
             # text.split("\n") doesn't share.
@@ -6407,7 +6445,7 @@ def tokenize_file(
     profile: str = "36",
 ) -> tuple[int, str]:
     """Convert .lst to .gfa. Returns (line count, resolved target '36' | '378')."""
-    text = src.read_text(encoding="latin1")
+    text = src.read_bytes().decode("latin1")      # no newline translation
     target = resolve_tokenize_profile(profile, text)
     data = tokenize_source(text, var_order, inline_dir, target=target)
     dest.write_bytes(data)
@@ -6565,7 +6603,7 @@ def run_gui() -> None:
         if event in ("-SRC-", "-PROFILE-") and src_full_path and values.get("-SRC-"):
             src_full_path = Path(values["-SRC-"])
             try:
-                text = src_full_path.read_text(encoding="latin1")
+                text = src_full_path.read_bytes().decode("latin1")
                 dest_full_path = src_full_path.with_suffix(".gfa")
                 window["-SRC-"].update(src_full_path.name)
                 line_count = len(text.replace("\r\n", "\n").split("\n"))
