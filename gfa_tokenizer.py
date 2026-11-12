@@ -6278,6 +6278,10 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
             # line -- matches str.splitlines()'s own behavior, which
             # text.split("\n") doesn't share.
             lines.pop()
+        # The editors' Merge/ASCII load drops a bare LF inside a line (a string literal holding a line feed): confirmed with
+        # T01 (stadegas.gfa) in the 3.60TT E editor, 19 lines. Reading a .gfa keeps it; only the listing path drops it.
+        if _eol == "\r\n":
+            lines = [ln.replace("\n", "") for ln in lines]
     prescan_def_directives(lines)
     declared_arrays = _scan_declared_bare_arrays(lines)
     declared_deffn = _scan_declared_deffn_names(lines)

@@ -32,7 +32,7 @@ Checked against a real GFA-BASIC 3.07E setup (2026-11-04):
 - **Not byte-identical to the editor, by design:** editor session state a listing cannot carry (cut buffer, run-time storage size, stale partner-line pointers in headers), and the editor's silent repairs of invalid input (for example `ELSE 1`, `ON ERROR 1`, `NAME "s"`). Valid listings are the target.
 - **Known gaps:** a string argument to `CALL a%(b$)` and a numeric fourth argument to `ATEXT` differ from the editor; files saved by older editor builds or by other tools can differ; name-stripped or damaged `.gfa` files cannot be round-tripped.
 
-**This is a work in progress. Please report problems** (a listing that will not load, a `.gfa` the editor rejects or changes, or a listing that differs from what the editor produces), ideally with the `.lst` and the editor version, via the GitHub issue tracker.
+**This is a work in progress.** If you run into any problem, please let me know through the GitHub issue tracker and include as much detail as you can: the `listing (`.lst`) and the `.gfa` the editor produced`, the exact steps you took, what you expected to happen, what actually happened (error messages or screenshots help), and which editor and version you were using (GFA-BASIC 3.60TT E or GBE 3.78). The more detail, the faster I can reproduce and fix it.
 
 ## Requirements
 
@@ -91,7 +91,7 @@ Every construct this tool supports has been confirmed against the real GFA-BASIC
 
 - Target dialects: `36` (GFA-BASIC 3.60TT E) and `378` (GBE 3.78, a strict superset). A file is tokenized entirely by one dialect, chosen automatically from 3.78-only syntax. Run under emulation, the real editors' own tokenizer and detokenizer agree with this tool on 14,000+ line checks, and against 400 real editor-saved files 99.99% of lines match.
 - What still differs is editor state a listing cannot carry (partner-line pointers, cut buffer, run-time storage size), files saved by older editor builds or other tools, name-stripped or damaged files, and the editors' repairs of invalid input (wrong-arity calls, `ELSE 1`, `ON ERROR 1`). `SUBPTR(name)` and a string first argument to `CALL a%(b$)` are not matched yet.
-- Multi-statement lines (`:`-separated) are not supported.
+- Multi-statement lines (`:`-separated) are not a GFA-BASIC 3.60TT E feature: the editor marks such a line `==>` as a syntax error, so this tool does not accept them either. Confirmed the same in the GBE 3.78 editor.
 - Blank lines in the listing are dropped, as the editor's own loader drops them.
 - A handful of statement-keyword variants have no confirmed real-source trigger yet (bare `OPENW`/`CLOSEW`/`CLEARW` without a `#` channel, `V~H=`/`_DATA=`'s rarer lcp variants, `RESUME`'s alternate forms) — the common form of each is fully supported.
 - The AES/VDI/GEM system-call families (`WIND_*`, `OBJC_*`, `GRAF_*`, `MENU_*`, `RSRC_*`, `EVNT_*`, `FORM_*`, `SHEL_*`, `SCRP_*`, raw `GEMDOS`/`BIOS`/`XBIOS`) round-trip as generic function calls but haven't each been checked against a real compile for their specific argument shapes.
