@@ -2317,6 +2317,8 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 star_addr = True      # V:name yields an address (a number)
             if matched_upper == "C:":
                 c_pending = True
+            if matched_upper == "DAYNO(" and len(_call_args(text, newpos, end)) >= 3:
+                code += 1       # DAYNO(y,m,d): the three-argument opcode follows the one-argument one
             if code > 255:
                 out.append(code >> 8)
                 out.append(code & 255)
@@ -3040,6 +3042,17 @@ def _sft_variant(matched_upper: str, text: str, newpos: int, end: int, code: int
     return code
 
 
+_DIR_COMMA_RE = re.compile(r"^(DIR|DUMP|FILES)(\s+)([^,\"]*(?:\"[^\"]*\"[^,\"]*)*),(.*)$", re.I)
+
+
+def _dir_comma_to_to(stripped: str) -> str:
+    """DIR/DUMP/FILES a$,b$: the editor stores the comma as TO (0x47), so it is read as the TO form."""
+    m = _DIR_COMMA_RE.match(stripped)
+    if not m or " TO " in m.group(3).upper() + " ":
+        return stripped
+    return f"{m.group(1)}{m.group(2)}{m.group(3)} TO {m.group(4).lstrip()}"
+
+
 def _normalize_keyword_alias(stripped: str) -> str:
     m = _KEYWORD_ALIAS_RE.match(stripped)
     if not m:
@@ -3080,7 +3093,8 @@ def encode_line(
         _apply_def_directive(text)
     stripped = text.strip(" \t\r\n")      # NOT str.strip(): it also eats \x1c-\x1f, which are legal comment bytes
     stripped = _normalize_keyword_alias(stripped)
-    _keep = _normalize_keyword_alias(text.lstrip(" \t").rstrip("\r\n"))     # a comment keeps its trailing spaces
+    stripped = _dir_comma_to_to(stripped)
+    _keep = _dir_comma_to_to(_normalize_keyword_alias(text.lstrip(" \t").rstrip("\r\n")))     # a comment keeps its trailing spaces
     body = stripped
     comment: tuple[int, str] | None = None
     if (body.startswith("'") or body[:3].upper() == "REM" or body.startswith("$") or body.startswith(".")
@@ -3720,6 +3734,32 @@ def encode_line(
         out.append(PFT_TEXT_TO_CODE["GOSUB"])
         out.append(224 + 11)
         out.append(idx & 0xFF)
+        _append_comment(out, comment)
+        return bytes(out)
+
+    m = re.match(r"^CALL\s+([A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?)\((.*)\)\s*$", body, re.IGNORECASE)
+    if m and m.group(1).lower() not in _CURRENT_DECLARED_ARRAYS:
+        # CALL addr(args): the address is a plain variable and '(' is the call-argument open 9d, with no closing token
+        _ct = SUFFIX_TO_TYPE.get(m.group(1)[-1:], _bare_type(m.group(1)))
+        _ci = pool.get_or_add(_ct, m.group(1))
+        push16(out, 608)
+        if _ci < 256:
+            out.append(224 + _ct)
+            out.append(_ci)
+        else:
+            out.append(240 + _ct)
+            push16(out, _ci)
+        out.append(_CALL_STRING_OPEN)
+        _cargs = m.group(2)
+        if _cargs.strip():
+            global _CALL_ARG_MODE
+            _prev_cam = _CALL_ARG_MODE
+            _CALL_ARG_MODE = True
+            try:
+                out += tokenize_expr(_cargs, 0, len(_cargs), pool, base_off=len(out))
+            finally:
+                _CALL_ARG_MODE = _prev_cam
+        out.append(PFT_TEXT_TO_CODE[")"])
         _append_comment(out, comment)
         return bytes(out)
 
