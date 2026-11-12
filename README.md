@@ -79,6 +79,8 @@ Every construct this tool supports has been confirmed against the real GFA-BASIC
 
 ## Known Limitations
 
+- Target dialects: `36` (GFA-BASIC 3.60TT E) and `378` (GBE 3.78, a strict superset). A file is tokenized entirely by one dialect, chosen automatically from 3.78-only syntax. Run under emulation, the real editors' own tokenizer and detokenizer agree with this tool on 14,000+ line checks, and against 400 real editor-saved files 99.99% of lines match.
+- What still differs is editor state a listing cannot carry (partner-line pointers, cut buffer, run-time storage size), files saved by older editor builds or other tools, name-stripped or damaged files, and the editors' repairs of invalid input (wrong-arity calls, `ELSE 1`, `ON ERROR 1`). `SUBPTR(name)` and a string first argument to `CALL a%(b$)` are not matched yet.
 - Multi-statement lines (`:`-separated) are not supported.
 - Blank lines in the listing are dropped, as the editor's own loader drops them.
 - A handful of statement-keyword variants have no confirmed real-source trigger yet (bare `OPENW`/`CLOSEW`/`CLEARW` without a `#` channel, `V~H=`/`_DATA=`'s rarer lcp variants, `RESUME`'s alternate forms) — the common form of each is fully supported.
