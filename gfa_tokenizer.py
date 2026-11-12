@@ -3206,7 +3206,8 @@ def encode_line(
         body = _m_on.group(1) + " GOSUB " + _m_on.group(2)
     # Likewise 'EVERY n name' / 'AFTER n name' (no GOSUB) is read as 'EVERY n GOSUB name'.
     _m_ev = re.match(r"(EVERY|AFTER)\s+(.+?)\s+([A-Za-z_][A-Za-z0-9_.]*)\s*$", body.strip(), re.IGNORECASE)
-    if _m_ev and not re.search(r"(?:^|[\s,)])GOSUB\s*$", _m_ev.group(2), re.IGNORECASE)             and _m_ev.group(3).upper() != "GOSUB" and not re.match(r"GOSUB", _m_ev.group(3), re.IGNORECASE)             and "," not in _m_ev.group(2) and "(" not in _m_ev.group(3):
+    if (_m_ev and not re.search(r"(?:^|[\s,)])GOSUB\s*$", _m_ev.group(2), re.IGNORECASE)
+            and _m_ev.group(3).upper() != "GOSUB" and "," not in _m_ev.group(2) and "(" not in _m_ev.group(3)):
         body = _m_ev.group(1) + " " + _m_ev.group(2) + " GOSUB " + _m_ev.group(3)
     if TOKENIZE_TARGET == "378" and re.match(r"[A-Za-z][A-Za-z0-9_.]*[%$&|!#]?\s*=", body):
         # 3.78 keywords that are not in 3.6 split a variable that starts with their name
