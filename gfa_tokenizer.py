@@ -477,6 +477,8 @@ def _undeclared_bare_array_ref(nm, text: str, pos: int, end: int, paren_depth: i
         return False
     if re.search(r"(?:^|[^A-Za-z0-9_.$%&|!#])FN\s*$", text[:pos], re.IGNORECASE):
         return False                  # FN name(...): the name is a function, not an array
+    if name == "subptr" and _SUBPTR_STATE[0]:
+        return True                   # SUBPTR( with an argument that is not a procedure name reads as an ordinary array
     if not (name in ("tab", "spc", "at") and not (_PRINT_STMT and paren_depth == 0)):
         for table, mx in ((PFT_TEXT_TO_CODE, _MAX_PFT_WORD_LEN), (SFT_TEXT_TO_CODE, _MAX_SFT_WORD_LEN)):
             k = _try_match_keyword(text, pos, table, mx)
@@ -965,6 +967,8 @@ def _in_array_subscript(text: str, pos: int) -> bool:
     if name[-1] not in "%&|!#$":
         # a bare array element: the name is no function of this target (TAB( SPC( AT( count as arrays outside PRINT)
         if name.upper() in ("TAB", "SPC", "AT") and not (_PRINT_STMT and True):
+            return True
+        if name.upper() == "SUBPTR" and _SUBPTR_STATE[0]:
             return True
         return key not in PFT_TEXT_TO_CODE and key not in SFT_TEXT_TO_CODE and not name.upper() in _float_arg_funcs()
     return key not in PFT_TEXT_TO_CODE and key not in SFT_TEXT_TO_CODE
@@ -1567,6 +1571,8 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
         # through the already-correct dedicated assignment matcher, not
         # this generic expression path) ran fine.
         nm = _NAME_RE.match(text, pos)
+        if nm and nm.group(0).upper() == "SUBPTR" and text[nm.end():nm.end() + 1] == "(":
+            _SUBPTR_STATE[0] = not re.match(r"\(\s*[A-Za-z_][A-Za-z0-9_.]*\s*\)", text[nm.end():])
         if (
             nm
             and text[nm.end() : nm.end() + 1] == "("
@@ -1785,6 +1791,11 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
         varref = parse_var_ref(text, pos)
         kw = _try_match_keyword(text, pos, PFT_TEXT_TO_CODE, _MAX_PFT_WORD_LEN)
         sft = _try_match_keyword(text, pos, SFT_TEXT_TO_CODE, _MAX_SFT_WORD_LEN)
+        if sft is not None and text[pos:sft[1]].upper() == "SUBPTR(":
+            # SUBPTR( takes a bare procedure name; given anything else the editors read the word as an ordinary array name
+            _SUBPTR_STATE[0] = not re.match(r"\s*[A-Za-z_][A-Za-z0-9_.]*\s*\)", text[sft[1]:])
+            if _SUBPTR_STATE[0]:
+                sft = None
         var_len = (varref[3] - pos) if varref is not None else -1
         # A bare-word 3.78-only name (CMDLINE$, GURU, MSG ...) loses to a
         # same-spelled variable: older programs use such names freely.
@@ -6015,6 +6026,7 @@ _VDI_ARRAY_ASSIGN_LCP = {
 }
 
 
+_SUBPTR_STATE = [False]   # the SUBPTR( being tokenized has a non-name argument and so reads as an array
 _ARRAY_DIMS: dict[str, int] = {}     # declared bare array name -> number of dimensions
 
 
@@ -6024,6 +6036,8 @@ def _builtin_function_wins(name: str, text: str, open_idx: int, end: int) -> boo
     count differs from the array's dimension count."""
     key = name.upper() + "("
     if key not in SFT_TEXT_TO_CODE and key not in PFT_TEXT_TO_CODE:
+        return False
+    if key == "SUBPTR(" and _SUBPTR_STATE[0]:
         return False
     if key in PFT_TEXT_TO_CODE and not _VARLIST_STMT:       # one-byte functions (LOG(, ABS( ...) always beat a same-named array; two-byte SFT ones only by argument count (3.6TT and 3.78 editors)
         return True
