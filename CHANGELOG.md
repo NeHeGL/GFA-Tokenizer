@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Checked against real editor saves:** 11 programs (about 12,000 lines) imported with Merge in both GFA-BASIC 3.60TT E and GBE 3.78 are structurally identical to what the editors saved (only uninitialised pad bytes and the editors' own in-memory partner-line pointers differ). The GFA Detokenizer reproduces all 22 editor-written listings exactly.
+- 3.60TT E / 3.78 import: `DEFxxx` applies sequentially; a bare LF inside a line is dropped (3.60 only; 3.78 keeps it); 3.78 turns a blank line into an empty comment; NEXT after STEP/DOWNTO keeps the base lcp; the unary-minus integer marker follows the left operand.
+- 3.78: `name.field&` outside a `VRC_COPY` record is an ordinary dotted variable (it was silently truncated to `name`); a `VRC_COPY` record base adds no pool entry.
+- Both editors: `ON ERROR name`, `ON BREAK name`, `EVERY n name`, `AFTER n name` mean `... GOSUB name`; `RESUME <number>` is a label reference; string arguments of `CALL addr(...)` carry the 0x37 marker.
+- `tools/line_oracle_cases.txt` grew to about 8,000 rows (14,390 checks across both emulated editors, 0 regressions).
 - Float literals: the editor's decimal scanner port is used for 3.6TT E as well (ed36 and the port agree on 404/404 random decimals); `file_truth` 35 -> 32 differing lines, `--ed36` slice 71 -> 56.
 - New `tools/ed378_detok.py` and `tools/detok_oracle.py`: the 3.78 editor's own token->text export compared with the GFA Detokenizer (0 differences outside two damaged files over 1,353 files).
 - Header: trailing-storage size now matches real saves (FUNCTION$ names carry no storage unless they shadow a built-in; 1-byte groups round up to even). New `tools/header_truth.py` (127 of 163 comparable real files have an identical header table).
