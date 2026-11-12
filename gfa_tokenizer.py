@@ -1745,7 +1745,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 last_was_string_literal = False
                 just_saw_value = True
                 continue
-            if not _VRC_COPY_378:
+            if False:   # T11 (GBE 3.78 Merge): 'd.delay&' outside VRC_COPY is an ordinary dotted variable, not a record base
                 _sm = re.match(
                     r"([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)&",
                     text[pos:],
@@ -1772,7 +1772,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             if _sm and not (
                 pos + _sm.end() < end and text[pos + _sm.end()] == "("
             ):
-                pool.get_or_add(8, _sm.group(1))
+                # No pool entry: the record base is the fixed pair e8 00 (T11, GBE 3.78 Merge: no stray 'd' in the names).
                 out.append(224 + 8)
                 out.append(0x00)
                 if not _VRC_COPY_LAST and not _VRC_MEMBER_ARITH_TAIL:
@@ -6289,8 +6289,12 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
             lines.pop()
         # The editors' Merge/ASCII load drops a bare LF inside a line (a string literal holding a line feed): confirmed with
         # T01 (stadegas.gfa) in the 3.60TT E editor, 19 lines. Reading a .gfa keeps it; only the listing path drops it.
-        if _eol == "\r\n":
+        # The 3.78 editor keeps it (T01 in GBE 3.78: the LF is part of the string), so this is a 3.60TT E rule only.
+        if _eol == "\r\n" and target != "378":
             lines = [ln.replace("\n", "") for ln in lines]
+        # The 3.78 editor turns a blank line into an empty comment line "'" (T09 in GBE 3.78: all 16 blank lines); 3.60TT E drops it.
+        if target == "378":
+            lines = ["'" if not ln.strip() else ln for ln in lines]
     prescan_def_directives(lines)
     declared_arrays = _scan_declared_bare_arrays(lines)
     declared_deffn = _scan_declared_deffn_names(lines)
