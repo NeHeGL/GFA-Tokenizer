@@ -566,9 +566,10 @@ def prescan_def_directives(lines) -> None:
     types the variables above it), so callers tokenizing a listing line by line call this once up front."""
     global _DEF_PRESCANNED
     _DEF_TYPE_BY_LETTER.clear()
-    for _l in lines:
-        _apply_def_directive(_l)
-    _DEF_PRESCANNED = True
+    # Merge/ASCII import of a listing types names SEQUENTIALLY: a DEFxxx line only affects the names after it
+    # (3.60TT E, T02 'DEFWRD "a-z"' below 'gamestarttime=TIMER': the editor keeps that name in the REAL pool).
+    # The whole-listing table is only how the DISPLAY decides a bare name's suffix (the Detokenizer's job).
+    _DEF_PRESCANNED = False
 
 
 def _bare_type(name: str) -> int:
@@ -1431,7 +1432,12 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # guessing at this shape for it too.
                 float_bytes = bytearray(double_to_gfa_float(abs(value)))
                 float_bytes[0] |= 0x80
-                _neg_int = was_pending_unary_minus and not is_float
+                # The marker follows the LEFT operand, not the literal: 0x80 when the comparison/operator just emitted sits
+                # right after a plain integer-class scalar reference ([0xe0..0xe9][index][operator]); 0x00 after a float
+                # variable, an array element, a call result, or when there is no left operand (an assignment's right side).
+                # Measured on the editor's own Merge output (T02-T09) and 1,370 saved files: ~2,997 of 3,000 'e8' cases are 0x80.
+                _neg_int = (was_pending_unary_minus and not is_float and len(out) >= 4
+                            and 0xE0 <= out[-4] <= 0xE9 and 0x0A <= out[-2] <= 0x1F)
                 if (base_off + len(out)) % 2 == 1:
                     out.append(223)
                 else:
