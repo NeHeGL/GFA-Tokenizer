@@ -4,7 +4,7 @@
 
 ### Accuracy
 - **Checked against what the real editors save.** 11 programs (about 12,000 lines) imported with Merge in both GFA-BASIC 3.60TT E and GBE 3.78 are structurally identical to what the editors saved. The only differences are uninitialised padding bytes and the editors' own in-memory partner-line pointers, which a listing cannot carry. The GFA Detokenizer reproduces all 22 editor-written listings exactly.
-- **Real-file check across the whole corpus:** about 1,370 real `.gfa` files (2.5 million lines) are converted to a listing and back. Under 3.60 rules 0.14% of lines differ from what the editor saved; under 3.78 rules 0.10%. What remains is mostly state the listing cannot hold (leftover memory bytes, the order a program was typed in) and a few files the editors themselves repair on load.
+- **Real-file check across the whole corpus:** 1,392 real `.gfa` files (2.57 million lines) are converted to a listing and back, each with the target the tool picks for that file. 0.10% of lines differ from what the editor saved (0.02% leaving out two very large decompiler-generated programs). What remains is mostly state the listing cannot hold (leftover memory bytes, the order a program was typed in) and a few files the editors themselves repair on load.
 - The real-file comparison now also covers about 1,280 unique editor-saved programs, plus programs rebuilt with the real 3.6TT compiler, where several large programs (the MULTI series) rebuild to a `.PRG` byte-identical to the original build.
 
 ### Both editors (3.60TT E and 3.78)
