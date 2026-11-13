@@ -19,3 +19,9 @@ Thumbs.db
 # Detailed investigation/session log -- keeps full history for
 # continuity across sessions, but isn't meant for the public README
 DEVLOG.md
+
+# Local-only working material (editor-emulation oracle, test scaffolding, reverse-engineering notes and
+# decompilations). Not part of the shipped tool; stays on disk but is not published.
+tools/
+docs/
+manual_tests/
