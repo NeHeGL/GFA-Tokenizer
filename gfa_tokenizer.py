@@ -4532,10 +4532,10 @@ def encode_line(
         varexpr, length_str = m.groups()
         length_str = length_str.strip()
         _hex_len = length_str.upper().startswith("&H")
-        if _hex_len:
-            length = int(length_str[2:], 16)
-        else:
-            length = int(length_str)
+        try:
+            length = int(length_str[2:], 16) if _hex_len else int(length_str)
+        except ValueError:
+            raise GfaTokenizeError(f"INLINE length is not a number: {length_str!r}")
         push16(out, 1668)
         # Layout confirmed against editor-saved MV2R.GFA (version 4):
         # lcp, var ref, ',', length as an ordinary integer literal, the 46
