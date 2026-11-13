@@ -3593,8 +3593,10 @@ def encode_line(
         addr_expr, value_expr = m.groups()
         push16(out, 920)
         _BRACE_FIRST = True
-        out += tokenize_expr(addr_expr, 0, len(addr_expr), pool)
-        _BRACE_FIRST = False
+        try:
+            out += tokenize_expr(addr_expr, 0, len(addr_expr), pool)
+        finally:
+            _BRACE_FIRST = False       # an error must not leave the flag set for whatever is tokenized next
         out.append(PFT_TEXT_TO_CODE["}="])
         out += tokenize_expr(value_expr, 0, len(value_expr), pool)
         _append_comment(out, comment)
@@ -3619,8 +3621,10 @@ def encode_line(
                "SINGLE": 492}[kw]
         push16(out, lcp)
         _BRACE_FIRST = True
-        out += tokenize_expr(addr_expr, 0, len(addr_expr), pool)
-        _BRACE_FIRST = False
+        try:
+            out += tokenize_expr(addr_expr, 0, len(addr_expr), pool)
+        finally:
+            _BRACE_FIRST = False
         out.append(PFT_TEXT_TO_CODE["}="])
         out += _neg_plain_literal(value_expr, len(out)) or tokenize_expr(value_expr, 0, len(value_expr), pool)
         _append_comment(out, comment)
