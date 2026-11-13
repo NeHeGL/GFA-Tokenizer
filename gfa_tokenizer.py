@@ -51,7 +51,7 @@ class _DotallRe:
         return _re_std.fullmatch(pattern, string, flags | _re_std.S)
 
     def sub(self, pattern, repl, string, count=0, flags=0):
-        return _re_std.sub(pattern, repl, string, count, flags | _re_std.S)
+        return _re_std.sub(pattern, repl, string, count=count, flags=flags | _re_std.S)
 
     def findall(self, pattern, string, flags=0):
         return _re_std.findall(pattern, string, flags | _re_std.S)
@@ -6251,6 +6251,11 @@ def _uses_378_expression_names(text: str, bare: bool = False) -> list[str]:
             declared.add(n.rstrip("%$&|!#").lower())                 # ... and without
     # bare constants (CURDIR$, CMDLINE$ ...) are weak evidence: real 3.6 files use those spellings as their own variables
     found = {m.group(1).lower() for rx in ((call_re, bare_re, stm_re) if bare else (call_re, stm_re)) for m in rx.finditer(body)}
+    # 3.78's tilde tokens (A~I, G~H, G~R, P~I) can never be a user's own name, so they are strong evidence even though they are bare
+    tilde = sorted({k.lower() for k in list(_NEW378_PFT) + list(_NEW378_SFT) if "~" in k}, key=len, reverse=True)
+    if tilde:
+        tilde_re = re.compile(r'(?<![A-Za-z0-9_.$%&|!#@])(' + '|'.join(re.escape(n) for n in tilde) + r')(?![A-Za-z0-9_.$%&|!#(])', re.IGNORECASE)
+        found |= {m.group(1).lower() for m in tilde_re.finditer(body)}
     return sorted(found - declared)
 
 
