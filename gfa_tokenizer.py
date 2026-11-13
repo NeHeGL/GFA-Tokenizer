@@ -6339,6 +6339,9 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
         # The 3.78 editor turns a blank line into an empty comment line "'" (T09 in GBE 3.78: all 16 blank lines); 3.60TT E drops it.
         if target == "378":
             lines = ["'" if not ln.strip() else ln for ln in lines]
+    # Indentation carries no meaning (the editors re-indent on load) but every pattern below starts with `^\s*`, so a deeply
+    # indented line made each of them walk the whole run of blanks: a 4,000-line slice of a ~200-level-deep program took 93 s.
+    lines = [ln.lstrip(" \t") for ln in lines]
     prescan_def_directives(lines)
     declared_arrays = _scan_declared_bare_arrays(lines)
     declared_deffn = _scan_declared_deffn_names(lines)
