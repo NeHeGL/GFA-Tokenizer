@@ -10,7 +10,7 @@ Converts readable GFA-BASIC `.lst` source listings into the tokenized `.gfa` bin
 
 **This tool generates the GFA-BASIC 3.5+ token format only** (file-format version 4, the one the 3.6TT/3.6TE editor writes and the 3.78 editor keeps). It does not write the older 3.0x/3.07E token dialect.
 
-**Planned:** a separate **`v3-07e` output profile** (file-format version 3 token dialect) for headless rebuild of 3.07E-era programs (your corpus of 51 version-3 files, plus COPNROB2/COPSNROB). That is a dedicated encoder path (integer vs REAL literal tokens, header layout), not a version-byte tweak on v4 output. It comes after v4-36/v4-378 product wiring is stable; `tools/roundtrip_v3.py` today only proves v3→detok→**v4**→3.6TT compile, which is not a substitute for native v3 bytes.
+**Planned:** a separate **`v3-07e` output profile** (file-format version 3 token dialect) for rebuilding 3.07E-era (file-format version 3) programs. That is a dedicated encoder path (integer vs REAL literal tokens, header layout), not a version-byte tweak on version 4 output.
 
 GFA-BASIC 3.78 (GBE) is a superset of 3.6: its extra statement commands and its extra functions/constants (`gfa_378_tables.py`, read from the 3.78 editor's own tables) tokenize with the editor's codes. Only a few of the new commands appear in real saved files to check against, so their argument shapes follow the plain `keyword args` layout; a file's own variable, array or PROCEDURE with the same name as a 3.78-only word keeps winning.
 

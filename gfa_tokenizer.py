@@ -348,7 +348,7 @@ def _378_on_menu_gosub_tail(out: bytearray, idx: int, *, expr_args: bool = False
     """3.78 ON MENU IBOX/OBOX/... GOSUB target trailer (MENU_BOX.GFA oracle).
 
     Grammar script emits a fixed word-sized procedure placeholder (21 df c8 …);
-    the editor resolves the real pool index at merge/save (TODO: file-level state).
+    the editor resolves the real pool index at merge/save.
     """
     del idx
     if expr_args:
@@ -2902,8 +2902,7 @@ def _try_bare_int_literal_array_value(rhs: str, *, simple_index: bool = False, p
     this project used to emit shifted every subsequent listing offset,
     which is suspected (not yet independently proven) to be the actual
     cause of a real "3 bombs" GFA-BASIC editor crash on load reported
-    against a file containing several of these assignments together
-    (see DEVLOG.md's DIMPROBE investigation for the full writeup).
+    against a file containing several of these assignments together.
     Base-10 only, same scope restriction as _try_bare_int_literal_rhs --
     &H/&O/&X literals and non-literal expressions still fall through to
     the caller's own generic tokenize_expr call unchanged.
@@ -5533,9 +5532,7 @@ def _append_comment(out: bytearray, comment: tuple[int, str] | None) -> None:
         # five: real GFA-BASIC wrote 0x00, this code wrote 70. Given
         # the RTLIBTS2 claim can no longer be re-verified and this
         # fresh evidence is unambiguous and reproducible, trusting the
-        # zero-byte pad. (See DEVLOG.md, "GFA Tokenizer sep[18] bug
-        # FOUND+FIXED" entry, if this ever needs re-litigating against
-        # new ground truth.)
+        # zero-byte pad.
         out.append(70)
         if len(out) & 1:
             out.append(0)
