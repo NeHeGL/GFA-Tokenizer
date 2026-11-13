@@ -1,7 +1,7 @@
 """Python model of GBE 3.78 'merge one line' (text offset 0x46CB4 → 0x4D018).
 
 This is the spine Merge ASCII uses: tokenize with full editor context, append to
-listing. See docs/MERGE_EXPORT_378.md.
+listing.
 
 ``target`` defaults to ``"36"``; pass ``target="378"`` only when merging GBE 3.78
 sources or running ``--ed378`` oracles.

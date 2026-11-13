@@ -1,7 +1,6 @@
 """Editor-shaped state for pure-Python tokenization (3.78 merge/save semantics).
 
-Mirrors the fields the real tokenizer reads from `a6` over a whole listing — see
-docs/EDITOR_REVERSE_ENGINEERING.md and docs/SCRIPT_VM_378.md.
+Mirrors the fields the real tokenizer reads from `a6` over a whole listing.
 """
 from __future__ import annotations
 

@@ -1,6 +1,6 @@
 """Port of GBE 3.78 grammar script runner (text offset 0x4D1A0).
 
-See docs/SCRIPT_VM_378.md. Helpers invoked from the dispatch table at 0x4CEDA
+Helpers invoked from the dispatch table at 0x4CEDA
 are added incrementally as they are reverse-engineered.
 """
 from __future__ import annotations
