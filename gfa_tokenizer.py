@@ -6237,7 +6237,9 @@ def _uses_378_expression_names(text: str, bare: bool = False) -> list[str]:
     call_re, bare_re, stm_re = _detection_patterns()
     code = []
     for ln in text.split(chr(10)):
-        t = re.sub(r'"[^"]*"', '""', ln)                       # string literals
+        # leading indentation carries nothing here, and the patterns below start with adjacent \s* runs that backtrack
+        # quadratically on very deeply indented lines
+        t = re.sub(r'"[^"]*"', '""', ln.lstrip(" \t"))         # string literals
         t = re.sub(r"^\s*(?:'|REM|!|DATA).*$", "", t, flags=re.IGNORECASE)      # comment / DATA lines
         t = re.sub(r"\s[!'].*$", "", t)                         # trailing comments
         code.append(t)
