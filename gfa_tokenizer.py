@@ -1015,6 +1015,28 @@ def _enclosing_float_ctx(text: str, pos: int) -> bool:
     return False
 
 
+def _check_subscripts(text: str, start: int, end: int) -> None:
+    """The editor refuses an array reference whose subscript is a string (`a("s")`, `coseq(x$)`, `LOWER$(d$(i&))` in a
+    build where LOWER$ is not a keyword): the line is stored as a comment instead."""
+    depth = 1
+    q = False
+    i = start
+    while i < end and depth:
+        c = text[i]
+        if c == '"':
+            q = not q
+        elif not q:
+            if c in "({":
+                depth += 1
+            elif c in ")}":
+                depth -= 1
+        i += 1
+    inner = text[start:i - 1] if depth == 0 else text[start:end]
+    for arg in _split_top_level_commas(inner):
+        if _expr_starts_string(arg) and not _has_top_level_compare(arg):
+            raise GfaTokenizeError("array subscript is a string: %r" % arg.strip()[:30])
+
+
 def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bool = False, bare_word_is_label: bool = False, seed_binary_arith_op: bool = False, seed_force_float_literal: bool = False, assume_not_first: bool = False, seed_zero_filler: bool = True, base_off: int | None = None) -> bytes:
     global _EXEC_ARG_MODE, _EXEC_SFT_378, _EXEC_LAST_ARG_378, _EXEC_ARG_SIMPLE_378
     global _VRC_COPY_378, _VRC_COPY_LAST, _VRC_COPY_AFTER_TO, _TEXT_596_LAST, _VRC_MEMBER_ARITH_TAIL, _CALL_ARG_MODE, _FORCE_NEG_INT
@@ -1603,6 +1625,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             else:
                 out.append(240 + _bare_arr_type(nm.group(0)))
                 push16(out, idx)
+            _check_subscripts(text, nm.end() + 1, end)
             pos = nm.end() + 1
             pstack.append(None)
             rstack.append(_bare_arr_type(nm.group(0)) in STRING_VST_TYPES)
@@ -2669,6 +2692,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 push16(out, idx)
             pos = newpos
             if is_array:
+                _check_subscripts(text, newpos, end)
                 array_open = True
                 # V:addr and *addr array indices use the even-code filler
                 # (c9 c8 for 0), not DIM's plain 0x00 -- ed378 on
