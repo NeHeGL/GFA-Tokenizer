@@ -6284,7 +6284,7 @@ def _uses_378_expression_names(text: str, bare: bool = False) -> list[str]:
     declared = set()
     for m in re.finditer(r"(?:^|[\s,(:])([A-Za-z_][A-Za-z0-9_.]*)[%$&|!#]?\s*(?:\([^()]*\))?\s*=(?!=)", body, re.MULTILINE):
         declared.add(m.group(1).lower())                           # assignment targets, FOR variables, array elements
-    for m in re.finditer(r"^\s*>?\s*(?:PROCEDURE|FUNCTION|DEFFN|LOCAL|DIM|FOR)\s+(.*)$", body, re.IGNORECASE | re.MULTILINE):
+    for m in re.finditer(r"^[ \t]*>?[ \t]*(?:PROCEDURE|FUNCTION|DEFFN|LOCAL|DIM|FOR)[ \t]+([^\r\n]*)", body, re.IGNORECASE | re.MULTILINE):
         for n in re.findall(r"[A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?", m.group(1)):
             declared.add(n.lower())                                # with its sigil (replace$) ...
             declared.add(n.rstrip("%$&|!#").lower())                 # ... and without
