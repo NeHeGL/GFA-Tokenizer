@@ -7,6 +7,10 @@
 - **Real-file check across the whole corpus:** 1,392 real `.gfa` files (2.57 million lines) are converted to a listing and back, each with the target the tool picks for that file. 0.10% of lines differ from the saved file (0.02% leaving out two very large decompiler-generated programs). This compares against files saved earlier, so it is not an error rate: what remains is mostly state the listing cannot hold (leftover memory bytes, the order a program was typed in, a `DEF` that was active while a name was typed), two large programs that contain bytes the real editor does not write, and a few files the editors themselves repair on load.
 - The real-file comparison now also covers about 1,280 unique editor-saved programs, plus programs rebuilt with the real 3.6TT compiler, where several large programs (the MULTI series) rebuild to a `.PRG` byte-identical to the original build.
 
+### 3.60TT E import (found by running the real editor's Merge and Save on whole programs)
+- The variable-storage size in the file header rounds the boolean (`!`) group and the byte (`|`) group up to an even size separately; a program with both used to be 2 bytes short.
+- Trailing blanks are cut from every line on import, as the editor's Merge does; a comment no longer keeps them.
+
 ### Both editors (3.60TT E and 3.78)
 - `DEFxxx` applies sequentially, as in the editor; a blank line becomes an empty comment in 3.78 and is dropped in 3.60.
 - `ON ERROR name`, `ON BREAK name`, `EVERY n name` and `AFTER n name` mean `... GOSUB name`; `RESUME <number>` is a label reference; string arguments of `CALL addr(...)` are encoded as the editors do.

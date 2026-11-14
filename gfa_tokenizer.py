@@ -6353,6 +6353,10 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
     # Indentation carries no meaning (the editors re-indent on load) but every pattern below starts with `^\s*`, so a deeply
     # indented line made each of them walk the whole run of blanks: a 4,000-line slice of a ~200-level-deep program took 93 s.
     lines = [ln.lstrip(" \t") for ln in lines]
+    # The 3.60TT E editor's Merge cuts every line after its last non-blank character (the loop at 0x91d0 of GFABASIC.PRG moves the
+    # carriage return back over trailing spaces), so a comment loses its trailing blanks on import. Checked against the editor itself.
+    if target != "378":
+        lines = [ln.rstrip(" ") for ln in lines]
     prescan_def_directives(lines)
     declared_arrays = _scan_declared_bare_arrays(lines)
     declared_deffn = _scan_declared_deffn_names(lines)
@@ -6479,7 +6483,9 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
     _declared_funcs = {m.group(1).upper() for m in re.finditer(
         r"^\s*(?:>\s*)?FUNCTION\s+([A-Za-z_][A-Za-z0-9_.]*)\$", text, re.IGNORECASE | re.MULTILINE)}
     trailing_extra -= 6 * sum(1 for n in pool.groups[15] if n.upper() not in _builtin_names or n.upper() in _declared_funcs)
-    trailing_extra += (group_entry_counts[3] + group_entry_counts[9]) % 2
+    # Each of the two 1-byte groups is rounded up to even on its own (checked against the real 3.6TT E editor's Merge + Save:
+    # a boolean and a byte variable together need 4 bytes, not 2).
+    trailing_extra += group_entry_counts[3] % 2 + group_entry_counts[9] % 2
     sep = [0] * 38
     running = 0
     for i in range(16):
