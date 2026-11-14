@@ -3770,10 +3770,10 @@ def encode_line(
         _append_comment(out, comment)
         return bytes(out)
 
-    # TRON name: the operand resolves to the PROCEDURE of that name when one is already in the pool
-    # (real save: `TRON d.tron` after `PROCEDURE d.tron` carries a procedure-name token, not a variable).
+    # TRON name: the operand is always a PROCEDURE name (real editor: `TRON bidon` with no such procedure still
+    # adds a procedure-group entry; `TRON x%` / `TRON a(1)` are refused and stored as a comment).
     m = re.match(r"^TRON\s+([A-Za-z_][A-Za-z0-9_.]*)\s*$", body, re.IGNORECASE)
-    if m and pool.has(11, m.group(1)):
+    if m:
         push16(out, 580)
         out.append(224 + 11)
         out.append(pool.get_or_add(11, m.group(1)) & 0xFF)
@@ -3822,7 +3822,9 @@ def encode_line(
     if m and m.group(1).lower() not in _CURRENT_DECLARED_ARRAYS:
         # CALL addr(args): the address is a plain variable and '(' is the call-argument open 9d, with no closing token
         _ct = SUFFIX_TO_TYPE.get(m.group(1)[-1:], _bare_type(m.group(1)))
-        _ci = pool.get_or_add(_ct, m.group(1))
+        if _ct == 1:
+            raise GfaTokenizeError("CALL address cannot be a string")
+        _ci = pool.get_or_add(_ct, m.group(1).rstrip("%$&|!#"))
         push16(out, 608)
         if _ci < 256:
             out.append(224 + _ct)
@@ -4713,6 +4715,8 @@ def encode_line(
         if lcp == 1472 and rest.lstrip().startswith("#"):
             lcp = 1476     # INPUT #ch,...
         if lcp == 572 and rest.strip():
+            raise GfaTokenizeError("TRON takes a bare procedure name")
+        if False:
             lcp = 580      # TRON var — bare TRON stays 572 (ed36/ed378)
         if lcp == 872 and rest.strip():
             lcp = 876      # GEMSYS with an argument; bare GEMSYS is 872
