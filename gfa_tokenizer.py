@@ -6204,13 +6204,16 @@ _378_DETECT_PATTERN = re.compile(
 )
 
 
+_DIALECT_DATA = None
+
+
 def _load_dialect_data():
-    import json
-    p = Path(__file__).resolve().parent / 'gfa_dialect_data.json'
-    try:
-        return json.load(open(p, encoding='utf-8'))
-    except OSError:
-        return {'only378_statements': []}
+    # Bundled with the program like the token tables. A missing file is an error, not an empty table: silently running
+    # without it changes the output for many programs.
+    global _DIALECT_DATA
+    if _DIALECT_DATA is None:
+        _DIALECT_DATA = json.loads(_resource_path("gfa_dialect_data.json").read_text(encoding="utf-8"))
+    return _DIALECT_DATA
 
 
 _DIALECT = None
