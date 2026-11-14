@@ -4540,6 +4540,8 @@ def encode_line(
             length = int(length_str[2:], 16) if _hex_len else int(length_str)
         except ValueError:
             raise GfaTokenizeError(f"INLINE length is not a number: {length_str!r}")
+        if not 0 <= length <= 0xFFFFFF:
+            raise GfaTokenizeError(f"INLINE length out of range: {length_str!r}")
         push16(out, 1668)
         # Layout confirmed against editor-saved MV2R.GFA (version 4):
         # lcp, var ref, ',', length as an ordinary integer literal, the 46
