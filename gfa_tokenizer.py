@@ -700,7 +700,7 @@ def double_to_gfa_float(value: float) -> bytes:
 # ---------------------------------------------------------------------------
 
 _NUM_RE = re.compile(
-    r"&H[0-9A-Fa-f]+|&O[0-7]+|&X[01]+|\d+\.\d+([Ee][+-]?\d+)?|\d+[Ee][+-]?\d+|\d+"
+    r"&[Hh][0-9A-Fa-f]*|&[Oo][0-7]*|&[Xx][01]*|%[01]*|&[0-9A-Fa-f]*|\d+\.\d+([Ee][+-]?\d+)?|\d+[Ee][+-]?\d+|\d+"
 )
 
 
@@ -727,11 +727,15 @@ def parse_number(text: str, pos: int) -> tuple[float | int, bool, int, int] | No
         return None
     tok = m.group(0)
     if tok[:2] in ("&H", "&h"):
-        return int(tok[2:], 16), False, m.end(), 16
+        return int(tok[2:] or "0", 16), False, m.end(), 16
     if tok[:2] in ("&O", "&o"):
-        return int(tok[2:], 8), False, m.end(), 8
+        return int(tok[2:] or "0", 8), False, m.end(), 8
     if tok[:2] in ("&X", "&x"):
-        return int(tok[2:], 2), False, m.end(), 2
+        return int(tok[2:] or "0", 2), False, m.end(), 2
+    if tok[:1] == "%":                  # %101: binary, a lone % is zero
+        return int(tok[1:] or "0", 2), False, m.end(), 2
+    if tok[:1] == "&":                  # &B101, &: hexadecimal without the H
+        return int(tok[1:] or "0", 16), False, m.end(), 16
     if "." in tok or "e" in tok.lower():
         _f = _ExactFloat(tok)
         _f.text = tok
