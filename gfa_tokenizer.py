@@ -3276,7 +3276,7 @@ def encode_line(
                     if not _is_str:
                         _oargs[_oi] = '"' + _a + '"'
             body = _mo.group(1) + " " + ",".join(_oargs)
-    if re.fullmatch(r"[A-Za-z][A-Za-z0-9_.]*[%$&|!#]?(\(.*\))?", body.strip()) and body.strip().lower().split("(")[0] not in _USER_PROC_NAMES and not pool.has(11, body.strip().split("(")[0]):
+    if re.fullmatch(r"[A-Za-z][A-Za-z0-9_.]*[%$&|!#]?(\(.*\))?", body.strip()):       # (a declared procedure of that name does not protect it: it is called as @name)
         # the editors split a leading statement keyword off a glued identifier:
         # 'colorize' -> COLOR ize, 'readstr' -> READ str (gen_bare_kw.py lists the keywords)
         import gfa_bare_kw as _gb
@@ -3292,7 +3292,10 @@ def encode_line(
                     # READ str(i): the editors read a bare undeclared array element
                     globals()["_CURRENT_DECLARED_ARRAYS"] = _CURRENT_DECLARED_ARRAYS | {_rest.split("(")[0].lower()}
                 elif "(" in _rest and _k not in getattr(_gb, "GLUED_STR_" + _t):
-                    break       # 'getchr(ch$)': the argument list does not fit the keyword -> a call
+                    if _t != "36" or not _glued_args_fit(_k, _rest):
+                        break       # 'getchr(ch$)': the argument list does not fit the keyword -> a call
+                    # 'getchr(5)' -> GET chr(5): the rest fits the keyword's arguments, so the editor splits it
+                    globals()["_CURRENT_DECLARED_ARRAYS"] = _CURRENT_DECLARED_ARRAYS | {_rest.split("(")[0].lower()}
                 if _k in getattr(_gb, "GLUED_STR_" + _t) and '"' in _rest:
                     break       # a quote in the rest makes it an expression (liste$(i%)=a$+"x"), not file-name text
                 if _k in getattr(_gb, "GLUED_STR_" + _t) and not _rest.endswith("$"):
@@ -6738,6 +6741,24 @@ def _fn_signature_ok(name: str, text: str, start: int, end: int) -> bool:
             pat.append(_expr_type(a))
         except (_TypeUnknown, GfaTokenizeError):
             return True
+    allowed = table.get(str(len(args)))
+    return allowed is not None and "".join(pat) in allowed
+
+
+def _glued_args_fit(keyword: str, rest: str) -> bool:
+    """Do the arguments `rest` fit one of the forms of statement `keyword` (editor-probed signatures)?"""
+    table = _signatures("36")["st"].get(keyword.upper())
+    if not table:
+        return False
+    args = _split_top_level_commas(rest)
+    pat = []
+    for a in args:
+        try:
+            pat.append(_expr_type(a.strip()))
+            if "(" in a:                                  # an array element: its subscripts must fit (no strings)
+                _check_subscripts(a, a.index("(") + 1, len(a))
+        except (_TypeUnknown, GfaTokenizeError):
+            return False
     allowed = table.get(str(len(args)))
     return allowed is not None and "".join(pat) in allowed
 
