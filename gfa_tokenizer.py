@@ -3026,6 +3026,12 @@ def _v_h_data_rhs(rhs: str, pool: IdentPool) -> bytes:
 # genuinely ambiguous against a plain numeric literal there and is
 # deliberately NOT widened here.
 _LABEL_RE = re.compile(r"^([A-Za-z0-9_][A-Za-z0-9_.]*):\s*$")
+_FILE_STMT_RE = re.compile(r"^(chain|chdir|dir|dump|files|kill|list|llist|load|mkdir|psave|rmdir|run|save)(.*)$", re.IGNORECASE | re.DOTALL)
+# Statements that take the rest of the line as a file name / string: a line that STARTS with one of them is that statement
+# even when it ends in ':' (`load_abort:` is LOAD "_abort:", not a label). Found by asking the editor about every keyword.
+_FILENAME_STATEMENT_PREFIX_RE = re.compile(
+    r"^(?:chain|chdir|chdrive|defbit|defbyt|defflt|defint|defmouse|defstr|defwrd|dir|dump|files|fileselect|kill|list|llist|load"
+    r"|mkdir|psave|rmdir|run|save)", re.IGNORECASE)
 _COMMENT_RE = re.compile(r"^\s*(!|REM\b)\s?(.*)$", re.IGNORECASE)
 _TRAILING_COMMENT_RE = re.compile(r"(?<!&)!(?!=)(.*)$")
 
@@ -3220,6 +3226,19 @@ def encode_line(
     _LINE_OUT = out
     _CASE_MODE = re.match(r"^\s*CASE\b", body, re.IGNORECASE) is not None
 
+    # A file-name statement takes the REST of the line as its string argument: `load x`, `kill x y`, `list_x:`, `dir=5` are
+    # LOAD "x", KILL "x y", LIST "_x:", DIR "=5" in the editor. Only a rest that is a string expression (`load a$`,
+    # `load a$+".lst"`, `load "x"`) stays an expression. A declared procedure of that name is still a call.
+    _mf = _FILE_STMT_RE.match(body.strip())
+    if _mf:
+        _kw, _rest = _mf.group(1), _mf.group(2).strip()
+        _first = re.match(r"[A-Za-z0-9_.]*", body.strip()).group(0).lower()
+        if (_rest == "" and _first == _kw.lower() and _first not in ("dir", "dump", "files", "run")
+                and _first not in _USER_PROC_NAMES and not pool.has(11, _first)):
+            body = _kw + ' ""'                           # a bare file-name statement carries an empty string
+        elif (_rest and '"' not in _rest and _rest[0] not in "$%&|!#." and not _expr_starts_string(_rest)
+                and _first not in _USER_PROC_NAMES and not pool.has(11, _first)):
+            body = _kw + ' "' + _rest + '"'
     if re.fullmatch(r"[A-Za-z][A-Za-z0-9_.]*[%$&|!#]?(\(.*\))?", body.strip()) and body.strip().lower().split("(")[0] not in _USER_PROC_NAMES and not pool.has(11, body.strip().split("(")[0]):
         # the editors split a leading statement keyword off a glued identifier:
         # 'colorize' -> COLOR ize, 'readstr' -> READ str (gen_bare_kw.py lists the keywords)
@@ -4006,7 +4025,7 @@ def encode_line(
         return bytes(out)
 
     m = _LABEL_RE.match(body)
-    if m:
+    if m and not _FILENAME_STATEMENT_PREFIX_RE.match(m.group(1)):
         # lcp=252 confirmed directly against a ground-truth compiled
         # label ("var_length:" in the companion GFA Decompiler project's
         # test archive) -- NOT 1668 (that's the INLINE/raw-machine-code
