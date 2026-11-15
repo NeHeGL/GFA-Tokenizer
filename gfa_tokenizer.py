@@ -6945,6 +6945,10 @@ def _check_line_syntax(line: str) -> None:
             raise GfaTokenizeError("%s%s: a keyword cannot carry a variable sigil" % (_bk.group(1), t[_bk.end() - 1]))
     if re.search(r"(?:^|[~=+\-*/(,])\s*[Cc]:\s*[A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?(?![A-Za-z0-9_.%$&|!#]|\s*\()", t):
         raise GfaTokenizeError("C: call without an argument list")
+    if re.search(r"(?<![A-Za-z0-9_.$%&|!#@])(?:%|&[HhOoXx]?)(?![0-9A-Za-z_.])\s*(?=[^,\s])", t):
+        raise GfaTokenizeError("a bare number prefix (% & &H) can only stand alone")
+    if not re.match(r"\s*(?:PRINT|LPRINT|\?)", t, re.IGNORECASE) and re.search(r"(?<![A-Za-z0-9_.$%&|!#@])\d+(?:\.\d+)?[%$&|#]", t):
+        raise GfaTokenizeError("a number followed by a variable sigil")
     if re.search(r"(?<![A-Za-z0-9_.$%&|!#@])(?:\d+(?:\.\d*)?|&[Hh][0-9A-Fa-f]+|&[Oo][0-7]+|&[Bb][01]+)\(", t):
         raise GfaTokenizeError("a number directly followed by '('")
     _hm = re.match(r"\s*([A-Za-z_][A-Za-z0-9_.]*)\(\s*#", t)
