@@ -400,6 +400,16 @@ class IdentPool:
     def has(self, type_: int, name: str) -> bool:
         return name.lower() in self._index[type_]
 
+    def snapshot(self) -> list[int]:
+        return [len(g) for g in self.groups]
+
+    def restore(self, snap: list[int]) -> None:
+        """Forget names added since snapshot() (the editor adds nothing for a line it refuses)."""
+        for t, n in enumerate(snap):
+            for name in self.groups[t][n:]:
+                self._index[t].pop(name.lower(), None)
+            del self.groups[t][n:]
+
     def to_bytes(self) -> tuple[bytes, list[int]]:
         """Returns (pool_bytes, per_group_byte_counts)."""
         out = bytearray()
@@ -6317,7 +6327,10 @@ def resolve_tokenize_profile(profile: str, text: str) -> str:
 
 
 def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: Path | None = None,
-                    pool_seed: list[tuple[int, str]] | None = None, *, target: str = "36") -> bytes:
+                    pool_seed: list[tuple[int, str]] | None = None, *, target: str = "36",
+                    rejected: list | None = None) -> bytes:
+    """rejected: pass a list to behave like the editor's Merge -- a line that cannot be tokenized is kept as a comment line
+    holding its text, and (line number, text, reason) is appended to the list. With None (the default) such a line raises."""
     # A trailing 0x1A (Ctrl-Z) is the classic DOS/CP-M text-file EOF
     # marker, not GFA-BASIC syntax -- confirmed real: FCOMP2.LST and
     # INSTALLR.LST (a companion project's own real-world archive) both
@@ -6417,9 +6430,18 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
             # lines). Comment-only lines (' ...) are kept.
             if not line.strip():
                 continue
+            _snap = pool.snapshot() if rejected is not None else None
             try:
                 content = merge_encode_line(line, state, target=target)
             except GfaTokenizeError as exc:
+                if rejected is not None:
+                    pool.restore(_snap)
+                    rejected.append((lineno, line, str(exc)))
+                    content = struct.pack(">H", 0x1D0) + line.encode("latin1", errors="replace") + b"\r"
+                    if len(content) % 2:
+                        content += b"\x00"
+                    encoded.append(content)
+                    continue
                 inner = str(exc)
                 if inner.startswith("merge line "):
                     inner = inner.split(": ", 1)[-1]
@@ -6577,11 +6599,12 @@ def tokenize_file(
     inline_dir: Path | None = None,
     *,
     profile: str = "36",
+    rejected: list | None = None,
 ) -> tuple[int, str]:
     """Convert .lst to .gfa. Returns (line count, resolved target '36' | '378')."""
     text = src.read_bytes().decode("latin1")      # no newline translation
     target = resolve_tokenize_profile(profile, text)
-    data = tokenize_source(text, var_order, inline_dir, target=target)
+    data = tokenize_source(text, var_order, inline_dir, target=target, rejected=rejected)
     dest.write_bytes(data)
     return len(text.replace("\r\n", "\n").split("\n")), target
 
@@ -6610,6 +6633,12 @@ def run_cli(argv: list[str] | None = None) -> int:
         choices=("36", "378", "auto"),
         default="36",
         help="output profile: 3.6TT E (36, default), GBE 3.78 (378), or auto-detect from listing",
+    )
+    parser.add_argument(
+        "--reject-as-comment",
+        action="store_true",
+        help="behave like the editor's Merge: a line that cannot be tokenized is kept as a comment holding its text "
+             "(and listed on stderr) instead of stopping with an error",
     )
     parser.add_argument(
         "--strict",
@@ -6643,9 +6672,12 @@ def run_cli(argv: list[str] | None = None) -> int:
         if args.inline_dir is not None and not args.inline_dir.is_dir():
             print(f"Error: --inline-dir {args.inline_dir} is not a folder", file=sys.stderr)
             return 1
+        rejected: list | None = [] if args.reject_as_comment else None
         line_count, resolved = tokenize_file(
-            args.input, output, var_order, args.inline_dir, profile=args.profile,
+            args.input, output, var_order, args.inline_dir, profile=args.profile, rejected=rejected,
         )
+        for _ln, _txt, _why in rejected or ():
+            print(f"Warning: line {_ln} kept as a comment ({_why}): {_txt.strip()[:70]}", file=sys.stderr)
     except GfaTokenizeError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
