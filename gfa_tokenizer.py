@@ -6448,7 +6448,7 @@ def _cut_bang_comment(t: str) -> str:
             word = "0"                                      # &H80 / &O17 / &B101: a number
         if word and not word[0].isdigit():
             continue                                         # name + `!`
-        if i == 0 or t[i - 1] in " \t),0123456789%&$|#!":
+        if i == 0 or t[i - 1] in " \t),0123456789%&$|#!}\"":
             return t[:i]
     return t
 
@@ -6679,6 +6679,9 @@ def _check_assignment_types(line: str, has_defstr: bool) -> None:
     if _SYNTAX_SKIP_RE.match(line):
         return
     t = re.sub(r'"[^"]*"', lambda m: '"' + "x" * (len(m.group(0)) - 2) + '"', line)
+    _t0 = _cut_bang_comment(t)
+    if "'" in _t0 and not re.match(r"\s*(?:PRINT|LPRINT|\?)", _t0, re.IGNORECASE) and TOKENIZE_TARGET != "378":
+        raise GfaTokenizeError("an apostrophe is only a separator in PRINT / LPRINT")
     t = re.sub(r"'.*$", "", t)
     t = _cut_bang_comment(t)
     mb = _BRACE_LHS_RE.match(t)
@@ -6904,7 +6907,7 @@ def _check_line_syntax(line: str) -> None:
     if _SYNTAX_SKIP_RE.match(line):
         return
     t = re.sub(r'"[^"]*"', '""', line)
-    t = re.sub(r"'.*$", "", t)
+    # (an apostrophe outside a string is a PRINT separator here, not a comment: the code after it is checked too)
     t = _cut_bang_comment(t)
     t = re.sub(r"\(\s*[+-]\s*\)", "()", t)                  # QSORT a(+) / a(-): sort direction
     stack = []
@@ -7045,7 +7048,7 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
     # carriage return back over trailing spaces), so a comment loses its trailing blanks on import. Checked against the editor itself.
     if target != "378":
         lines = [ln.rstrip(" ") for ln in lines]
-    lines = [ln.split("\x00", 1)[0] if "\x00" in ln else ln for ln in lines]      # a NUL byte ends the line (the editor reads it as a C string)
+    lines = [ln.split("\x00", 1)[0] if ("\x00" in ln and not re.match(r"\s*(?:'|!|REM\b)", ln, re.IGNORECASE)) else ln for ln in lines]      # a NUL byte ends the line (the editor reads it as a C string); a comment line keeps its bytes
     prescan_def_directives(lines)
     declared_arrays = _scan_declared_bare_arrays(lines)
     declared_deffn = _scan_declared_deffn_names(lines)
