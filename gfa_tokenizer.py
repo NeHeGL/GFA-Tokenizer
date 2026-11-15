@@ -3252,9 +3252,10 @@ def encode_line(
         if (_rest == "" and _first == _kw.lower() and _first not in ("dir", "dump", "files", "run")
                 and _first not in _USER_PROC_NAMES and not pool.has(11, _first)):
             body = _kw + ' ""'                           # a bare file-name statement carries an empty string
-        elif (_rest and '"' not in _rest and _rest[0] not in "$%&|!#." and not _expr_starts_string(_rest)
-                and _first not in _USER_PROC_NAMES and not pool.has(11, _first)):
-            body = _kw + ' "' + _rest + '"'
+        elif (_rest and '"' not in _rest and _rest[0] not in "$%&|!#."
+                and (not _expr_starts_string(_rest) or _has_top_level_compare(_rest))
+                and (_first != _kw.lower() or (_first not in _USER_PROC_NAMES and not pool.has(11, _first)))):
+            body = _kw + ' "' + _rest + '"'      # (a procedure that merely STARTS with the keyword does not protect it)
     if re.fullmatch(r"[A-Za-z][A-Za-z0-9_.]*[%$&|!#]?(\(.*\))?", body.strip()) and body.strip().lower().split("(")[0] not in _USER_PROC_NAMES and not pool.has(11, body.strip().split("(")[0]):
         # the editors split a leading statement keyword off a glued identifier:
         # 'colorize' -> COLOR ize, 'readstr' -> READ str (gen_bare_kw.py lists the keywords)
