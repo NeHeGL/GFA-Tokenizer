@@ -6748,7 +6748,7 @@ def _fn_signature_ok(name: str, text: str, start: int, end: int) -> bool:
 def _glued_args_fit(keyword: str, rest: str) -> bool:
     """Do the arguments `rest` fit one of the forms of statement `keyword` (editor-probed signatures)?"""
     table = _signatures("36")["st"].get(keyword.upper())
-    if not table:
+    if not table or _has_top_level_compare(rest):         # (callers$(x%)=...: an assignment to a name, not CALL ers$...)
         return False
     args = _split_top_level_commas(rest)
     pat = []
