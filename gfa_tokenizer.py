@@ -1182,6 +1182,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
     # '*'/'/' were already a reasoned-but-unconfirmed generalization from
     # '-'; comparisons are now independently ground-truth-confirmed too.
     just_saw_binary_arith_op = seed_binary_arith_op
+    last_cmp_end = -1          # end of the previous comparison operator in this expression (a chained comparison's left side is a number)
     # True once any real (non-whitespace) token has been consumed --
     # used only to tell whether a literal is the very FIRST token of this
     # tokenize_expr call (see the odd+filler-vs-plain literal choice
@@ -2208,9 +2209,14 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # before this operator was, instead of PFT_TEXT_TO_CODE's
                 # fixed (always-numeric) choice.
                 num_code, str_code = AMBIGUOUS_OP_CODES[op_key]
-                out.append(str_code if last_was_string else num_code)
+                _ls = last_was_string
+                if op_key != "+" and last_cmp_end >= 0 and not re.search(r"[()]|(?<![A-Za-z0-9_.$%&|!#])(?:AND|OR|XOR|EQV|IMP|NOT)(?![A-Za-z0-9_.$%&|!#])", text[last_cmp_end:pos], re.IGNORECASE):
+                    _ls = False             # a<>""<>0: the second <> compares the NUMBER the first one produced
+                out.append(str_code if _ls else num_code)
                 just_saw_value = False
-                if not last_was_string:
+                if op_key != "+":
+                    last_cmp_end = newpos
+                if not _ls:
                     # Every AMBIGUOUS_OP_CODES entry ('+' and all eight
                     # comparisons) is a binary operator when numeric --
                     # see just_saw_binary_arith_op's own docstring above
@@ -6934,6 +6940,9 @@ def _check_line_syntax(line: str) -> None:
         for _em in re.finditer(r"(?:[=+\-/^<>]|(?<![A-Za-z0-9_.$%&|!#])(?:IF|WHILE|UNTIL|AND|OR|XOR|NOT))\s*(?:\(\s*)*([A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?)\(\)", t, re.IGNORECASE):
             if _em.group(1).upper() not in _signatures("36").get("empty", ()):      # keywords that take an empty () as a value (APPL_INIT(), FRE())
                 raise GfaTokenizeError("empty parentheses after a name that takes arguments, used as a value")
+        for _em2 in re.finditer(r"([A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?)\(\)\s*(?:[+\-*/^<>]|=)", t):
+            if _em2.group(1).upper() not in _signatures("36").get("empty", ()) and t[:_em2.start()].rstrip()[-1:] != "@" and not re.search(r"(?<![A-Za-z0-9_])[Cc]:\s*$", t[:_em2.start()]):
+                raise GfaTokenizeError("a whole array used with an operator (name() + ...)")
     tt = t.rstrip()
     if tt and tt[-1] in "+-*/^=<>" or _DANGLING_WORD_RE.search(tt):
         raise GfaTokenizeError("operator with nothing after it")
