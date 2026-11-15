@@ -6412,6 +6412,201 @@ def _check_call_prefix_args(line: str) -> None:
         raise GfaTokenizeError("%s(...) with a pointer prefix argument is not a declared procedure" % name)
 
 
+_LOGIC_WORDS = ("AND", "OR", "XOR", "EQV", "IMP")
+
+
+class _TypeUnknown(Exception):
+    pass
+
+
+def _split_top(expr: str, seps) -> list:
+    """Split at top-level occurrences of the separators (symbols or whole words); returns [(sep_before, text), ...]."""
+    out, depth, q, i, start, cur_sep = [], 0, False, 0, 0, ""
+    n = len(expr)
+    while i < n:
+        c = expr[i]
+        if c == '"':
+            q = not q
+        elif not q:
+            if c in "({":
+                depth += 1
+            elif c in ")}":
+                depth -= 1
+            elif depth == 0:
+                hit = None
+                for sp in seps:
+                    if sp[0].isalpha():
+                        if (expr[i:i + len(sp)].upper() == sp
+                                and (i == 0 or not (expr[i - 1].isalnum() or expr[i - 1] in "_.$%&|!#"))
+                                and (i + len(sp) >= n or not (expr[i + len(sp)].isalnum() or expr[i + len(sp)] in "_.$"))):
+                            hit = sp
+                            break
+                    elif expr.startswith(sp, i):
+                        hit = sp
+                        break
+                if hit:
+                    out.append((cur_sep, expr[start:i]))
+                    cur_sep, i = hit, i + len(hit)
+                    start = i
+                    continue
+        i += 1
+    out.append((cur_sep, expr[start:]))
+    return out
+
+
+def _atom_type(atom: str) -> str:
+    """'S' or 'N' for one operand (no top-level binary operators in it)."""
+    a = atom.strip()
+    while a[:1] in ("-", "+") or a[:4].upper() == "NOT ":
+        a = a[4:].strip() if a[:4].upper() == "NOT " else a[1:].strip()
+    if not a:
+        raise _TypeUnknown
+    if a[0] == "*":
+        return "N"                                        # *x: address of
+    if a[0] == '"':
+        return "S"
+    if a[0] == "(":
+        depth, k = 0, 0
+        for k, ch in enumerate(a):
+            depth += ch in "({"
+            depth -= ch in ")}"
+            if depth == 0:
+                break
+        if k == len(a) - 1:
+            inner = _expr_type(a[1:-1])
+            if inner == "S":
+                raise GfaTokenizeError("a string expression in plain parentheses")
+            return inner
+        raise _TypeUnknown
+    if a[0].isdigit() or a[0] == ".":
+        return "N"
+    if a[0] in "&$%#":
+        if len(a) > 1 and a[1].upper() in "HOBX0123456789ABCDEF":
+            return "N"
+        raise _TypeUnknown
+    m = re.match(r"(@|FN\s+)?([A-Za-z_][A-Za-z0-9_.]*)([%$&|!#]?)", a, re.IGNORECASE)
+    if not m:
+        raise _TypeUnknown
+    if m.group(2).upper() == "CHAR" and a[m.end():m.end() + 1] == "{":
+        return "S"
+    if m.group(2).upper() in ("SUCC", "PRED", "MAX", "MIN") and a[m.end():m.end() + 1] == "(":
+        raise _TypeUnknown                                # work on strings as well as numbers
+    if m.group(2).upper() in ("V", "L", "W", "B", "C") and a[m.end():m.end() + 1] == ":":
+        return "N"
+    return "S" if m.group(3) == "$" else "N"
+
+
+def _arith_type(expr: str) -> str:
+    parts = _split_top(expr, ("+", "-", "*", "/", "^", "\\", "MOD", "DIV"))
+    types = []
+    ops = []
+    for sep, text in parts:
+        if not text.strip():
+            if sep in ("-", "+") or not sep:
+                continue                                  # unary sign / empty head
+            raise _TypeUnknown
+        types.append(_atom_type(text))
+        ops.append(sep)
+    if not types:
+        raise _TypeUnknown
+    if len(types) == 1:
+        return types[0]
+    if all(t == "S" for t in types):
+        if any(o not in ("", "+") for o in ops):
+            raise GfaTokenizeError("arithmetic on strings")
+        return "S"
+    if any(t == "S" for t in types):
+        raise GfaTokenizeError("string and number mixed in one expression")
+    return "N"
+
+
+def _compare_type(expr: str) -> str:
+    """With a comparison present the editor only checks the two operands NEXT TO each comparison (`VAL(e$)+e$<>""` and
+    `1+a$="b"` are fine; `a$="b"="c"` is not), and the result is a number."""
+    cparts = _split_top(expr, ("<>", "<=", ">=", "=<", "=>", "<", ">", "="))
+    if len(cparts) == 1:
+        return _arith_type(expr)
+    prev = _last_operand_type(cparts[0][1])
+    for k in range(1, len(cparts)):
+        right = _first_operand_type(cparts[k][1])
+        if prev != right:
+            raise GfaTokenizeError("comparing a string with a number")
+        prev = "N"                                       # the next comparison sees this one's result
+    return "N"
+
+
+def _first_operand_type(expr: str) -> str:
+    parts = [t for _, t in _split_top(expr, ("+", "-", "*", "/", "^", "\\", "MOD", "DIV")) if t.strip()]
+    if not parts:
+        raise _TypeUnknown
+    return _atom_type(parts[0])
+
+
+def _last_operand_type(expr: str) -> str:
+    parts = [t for _, t in _split_top(expr, ("+", "-", "*", "/", "^", "\\", "MOD", "DIV")) if t.strip()]
+    if not parts:
+        raise _TypeUnknown
+    return _atom_type(parts[-1])
+
+
+def _expr_type(expr: str) -> str:
+    parts = _split_top(expr, _LOGIC_WORDS)
+    if len(parts) == 1:
+        return _compare_type(expr)
+    for _, t in parts:
+        if _compare_type(t) != "N":
+            raise GfaTokenizeError("a string operand of AND/OR")
+    return "N"
+
+
+_ASSIGN_LHS_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_.]*)([%$&|!#]?)")
+
+
+def _check_assignment_types(line: str, has_defstr: bool) -> None:
+    """The editor type-checks `name=expr`: a string target needs a string expression and a numeric target a numeric one
+    (`x$=1`, `x%=a$`, `x$=a$="b"`, `x$=cosadd(213)` are stored as comments); comparisons must compare like with like.
+    Conservative: anything it cannot read is left alone."""
+    if _SYNTAX_SKIP_RE.match(line):
+        return
+    t = re.sub(r'"[^"]*"', lambda m: '"' + "x" * (len(m.group(0)) - 2) + '"', line)
+    t = re.sub(r"'.*$", "", t)
+    t = _cut_bang_comment(t)
+    m = _ASSIGN_LHS_RE.match(t)
+    if not m:
+        return
+    pos = m.end()
+    if pos < len(t) and t[pos] == "(":
+        depth, k = 0, pos
+        while k < len(t):
+            depth += t[k] == "("
+            depth -= t[k] == ")"
+            k += 1
+            if depth == 0:
+                break
+        if depth:
+            return
+        pos = k
+    while pos < len(t) and t[pos] in " \t":
+        pos += 1
+    if pos >= len(t) or t[pos] != "=" or t[pos + 1:pos + 2] in ("=", "<", ">"):
+        return
+    if m.group(1).upper() in ("IF", "ELSE", "FOR", "WHILE", "UNTIL", "PRINT", "LET", "CASE", "SELECT", "DEFFN", "EXIT"):
+        return
+    lhs_type = "S" if m.group(2) == "$" else "N"
+    if m.group(2) == "" and has_defstr:
+        return
+    rhs = t[pos + 1:].strip()
+    if not rhs:
+        return
+    try:
+        rt = _expr_type(rhs)
+    except _TypeUnknown:
+        return
+    if rt != lhs_type:
+        raise GfaTokenizeError("a %s expression assigned to a %s variable" % (
+            "string" if rt == "S" else "numeric", "string" if lhs_type == "S" else "numeric"))
+
+
 def _check_line_syntax(line: str) -> None:
     """The editor refuses expressions that are malformed on their face -- unbalanced or empty parentheses, `)(`, `[..]`,
     a comma next to a parenthesis, or an operator with nothing after it (`x=a+`, `x=(a+)`, `d5=((a7)+)`). Checked against the
@@ -6553,6 +6748,7 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
             declared_deffn=declared_deffn,
         )
         encoded: list[bytes] = []
+        _has_defstr = any(re.match(r"\s*DEFSTR\b", _l0, re.IGNORECASE) for _l0 in lines)
         inline_n = 0
         _INLINE_INFO.clear()
         for lineno, line in enumerate(lines, 1):
@@ -6565,6 +6761,7 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
             try:
                 _check_line_syntax(line)
                 _check_call_prefix_args(line)
+                _check_assignment_types(line, _has_defstr)
                 content = merge_encode_line(line, state, target=target)
             except GfaTokenizeError as exc:
                 if rejected is not None:
