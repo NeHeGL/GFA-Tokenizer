@@ -6724,10 +6724,16 @@ def _fn_signature_ok(name: str, text: str, start: int, end: int) -> bool:
     if len(args) > 6:
         return True
     pat = []
-    for a in args:
+    ok_pos = _signatures("36").get("prefix", {}).get(name.upper(), {}).get(str(len(args)), [])
+    for i, a in enumerate(args):
         a = a.strip()
-        if not a or a.endswith("()") or a[0] in "#*" or re.match(r"[LWBlwb]:", a):
+        if not a or a.endswith("()") or a[0] in "#*":
             return True
+        pm = re.match(r"[LWBlwb]:\s*", a)
+        if pm:
+            if i not in ok_pos:
+                return False               # a pointer prefix where this keyword takes none (INSTR(L:x)): not the keyword
+            a = a[pm.end():]
         try:
             pat.append(_expr_type(a))
         except (_TypeUnknown, GfaTokenizeError):
