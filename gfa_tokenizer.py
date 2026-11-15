@@ -493,6 +493,8 @@ def _undeclared_bare_array_ref(nm, text: str, pos: int, end: int, paren_depth: i
         for table, mx in ((PFT_TEXT_TO_CODE, _MAX_PFT_WORD_LEN), (SFT_TEXT_TO_CODE, _MAX_SFT_WORD_LEN)):
             k = _try_match_keyword(text, pos, table, mx)
             if k is not None and k[1] >= nm.end():
+                if TOKENIZE_TARGET != "378" and text[pos:k[1]].endswith("(") and not _fn_signature_ok(text[pos:k[1]], text, k[1], end):
+                    continue          # the arguments fit no form of the keyword: the editor reads an array element instead
                 return False
     if pool is not None and pool.has(_bare_arr_type(name), name):
         return True         # the name already lives in the array group: an array element
@@ -6632,6 +6634,44 @@ _SIGNATURE_SKIP = frozenset((
     "LOOP", "DO", "CASE", "LOCAL", "WHILE", "UNTIL", "IF", "ELSE", "FOR", "NEXT", "SELECT", "DEFFN", "DIM", "ERASE",
     "GLOBAL", "REPEAT", "WEND", "ENDIF", "RETURN", "FUNCTION", "PROCEDURE", "EXIT", "DATA", "RESTORE", "GOTO", "GOSUB",
 ))
+
+
+def _fn_signature_ok(name: str, text: str, start: int, end: int) -> bool:
+    """False when the editor would NOT read `name(args)` as the keyword function: its arguments fit none of the forms the
+    editor accepts (wrong count, a string where a number belongs, ...), so it falls back to an array reference of that
+    name (`a%=form_alert(1,addr%)`, `a%=wind_find(1)`). True when it fits or when we cannot tell."""
+    table = _signatures("36")["fn"].get(name.upper())
+    if not table:
+        return True
+    depth, k = 1, start
+    while k < end and depth:
+        c = text[k]
+        if c == '"':
+            k = text.find('"', k + 1)
+            if k < 0:
+                return True
+        elif c in "({":
+            depth += 1
+        elif c in ")}":
+            depth -= 1
+        k += 1
+    if depth:
+        return True
+    inner = text[start:k - 1]
+    args = _split_top_level_commas(inner) if inner.strip() else []
+    if len(args) > 6:
+        return True
+    pat = []
+    for a in args:
+        a = a.strip()
+        if not a or a.endswith("()") or a[0] in "#*" or re.match(r"[LWBlwb]:", a):
+            return True
+        try:
+            pat.append(_expr_type(a))
+        except (_TypeUnknown, GfaTokenizeError):
+            return True
+    allowed = table.get(str(len(args)))
+    return allowed is not None and "".join(pat) in allowed
 
 
 def _check_statement_signature(line: str, target: str) -> None:
