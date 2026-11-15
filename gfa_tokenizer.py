@@ -1045,6 +1045,8 @@ def _check_subscripts(text: str, start: int, end: int) -> None:
     for arg in _split_top_level_commas(inner):
         if _expr_starts_string(arg) and not _has_top_level_compare(arg):
             raise GfaTokenizeError("array subscript is a string: %r" % arg.strip()[:30])
+        if re.match(r"\s*[LWBlwb]:", arg):
+            raise GfaTokenizeError("array subscript with a type prefix: %r" % arg.strip()[:30])
 
 
 def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bool = False, bare_word_is_label: bool = False, seed_binary_arith_op: bool = False, seed_force_float_literal: bool = False, assume_not_first: bool = False, seed_zero_filler: bool = True, base_off: int | None = None) -> bytes:
@@ -6359,14 +6361,20 @@ def _check_line_syntax(line: str) -> None:
     t = _cut_bang_comment(t)
     t = re.sub(r"\(\s*[+-]\s*\)", "()", t)                  # QSORT a(+) / a(-): sort direction
     stack = []
+    groups = []          # per open parenthesis: [is a plain grouping (follows an operator), has a top-level comma]
     prev = ""            # previous significant character
     for ch in t:
         if ch in "({":
             stack.append(ch)
+            groups.append([ch == "(" and (prev == "" or prev in "=+-*/^<>(,"), False])
         elif ch in ")}":
             if not stack or stack[-1] != ("(" if ch == ")" else "{"):
                 raise GfaTokenizeError("unbalanced parentheses")
             stack.pop()
+            if groups.pop() == [True, True]:
+                raise GfaTokenizeError("a comma inside a plain parenthesised group")
+        elif ch == "," and groups:
+            groups[-1][1] = True
         elif ch in "[]":
             raise GfaTokenizeError("brackets are not GFA syntax")
         if ch.isspace():
