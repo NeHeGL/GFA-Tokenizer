@@ -3251,10 +3251,12 @@ def encode_line(
     if _mf:
         _kw, _rest = _mf.group(1), _mf.group(2).strip()
         _first = re.match(r"[A-Za-z0-9_.]*", body.strip()).group(0).lower()
+        _vr = parse_var_ref(body.strip(), 0)
+        _known_var = _vr is not None and not _vr[2] and _first != _kw.lower() and pool.has(_vr[0], _vr[1])      # a plain variable of the program (an array does not count)
         if (_rest == "" and _first == _kw.lower() and _first not in ("dir", "dump", "files", "run")
                 and _first not in _USER_PROC_NAMES and not pool.has(11, _first)):
             body = _kw + ' ""'                           # a bare file-name statement carries an empty string
-        elif (_rest and '"' not in _rest and _rest[0] not in "$%&|!#."
+        elif (_rest and not _known_var and '"' not in _rest and _rest[0] not in "$%&|!#."
                 and (not _expr_starts_string(_rest) or _has_top_level_compare(_rest))
                 and (_first != _kw.lower() or (_first not in _USER_PROC_NAMES and not pool.has(11, _first)))):
             body = _kw + ' "' + _rest + '"'      # (a procedure that merely STARTS with the keyword does not protect it)
@@ -6411,7 +6413,7 @@ def _check_call_prefix_args(line: str) -> None:
         if not any(re.match(r"\s*[LWBlwb]:", a) for a in _split_top_level_commas(inner)):
             continue
         up = name.upper()
-        if (up + "(") in PFT_TEXT_TO_CODE or (up + "(") in SFT_TEXT_TO_CODE or name.lower() in _USER_PROC_NAMES:
+        if (((up + "(") in PFT_TEXT_TO_CODE or (up + "(") in SFT_TEXT_TO_CODE) and t[:m.start()].strip()) or name.lower() in _USER_PROC_NAMES:
             continue
         raise GfaTokenizeError("%s(...) with a pointer prefix argument is not a declared procedure" % name)
 
@@ -6753,11 +6755,15 @@ def _check_line_syntax(line: str) -> None:
             pass
         if ch == "," and prev == "(":
             raise GfaTokenizeError("comma right after an opening parenthesis")
+        if ch == "," and prev in "+-*/^=<>":
+            raise GfaTokenizeError("operator with nothing after it")
         if ch == "(" and prev in ")":
             raise GfaTokenizeError("')(' is not GFA syntax")
         prev = ch
     if stack:
         raise GfaTokenizeError("unbalanced parentheses")
+    if re.search(r"[=+\-*/^<>]\s*[A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?\(\)", t):
+        raise GfaTokenizeError("empty parentheses after a name used as a value")
     tt = t.rstrip()
     if tt and tt[-1] in "+-*/^=<>" or _DANGLING_WORD_RE.search(tt):
         raise GfaTokenizeError("operator with nothing after it")
