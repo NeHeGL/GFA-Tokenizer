@@ -6932,7 +6932,7 @@ def _check_line_syntax(line: str) -> None:
             pass
         if ch == "," and prev == "(":
             raise GfaTokenizeError("comma right after an opening parenthesis")
-        if ch == "," and prev in "+-*/^=<>":
+        if ch in ",;" and prev in "+-*/^=<>":
             raise GfaTokenizeError("operator with nothing after it")
         if ch == "(" and prev in ")":
             raise GfaTokenizeError("')(' is not GFA syntax")
@@ -7045,6 +7045,7 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
     # carriage return back over trailing spaces), so a comment loses its trailing blanks on import. Checked against the editor itself.
     if target != "378":
         lines = [ln.rstrip(" ") for ln in lines]
+    lines = [ln.split("\x00", 1)[0] if "\x00" in ln else ln for ln in lines]      # a NUL byte ends the line (the editor reads it as a C string)
     prescan_def_directives(lines)
     declared_arrays = _scan_declared_bare_arrays(lines)
     declared_deffn = _scan_declared_deffn_names(lines)
