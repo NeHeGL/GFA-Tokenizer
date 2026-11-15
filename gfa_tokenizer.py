@@ -1658,7 +1658,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
         if was_c:
             cm = re.match(r"([A-Za-z_][A-Za-z0-9_.]*)([#$%!&|])?", text[pos:end])
             if cm:
-                ctype = SUFFIX_TO_TYPE[cm.group(2)] if cm.group(2) else _bare_type(cm.group(1))
+                ctype = SUFFIX_TO_TYPE[cm.group(2)] if cm.group(2) else 0          # C:name without a sigil is always a REAL name, whatever DEFINT says
                 idx = pool.get_or_add(ctype, cm.group(1))
                 if idx < 256:
                     out.append(224 + ctype)
@@ -6445,7 +6445,7 @@ def _cut_bang_comment(t: str) -> str:
 _CALL_WITH_PREFIX_RE = re.compile(r"(?<![A-Za-z0-9_.$%&|!#])@?([A-Za-z_][A-Za-z0-9_.]*)\(")
 
 
-def _check_call_prefix_args(line: str) -> None:
+def _check_call_prefix_args(line: str, pool=None) -> None:
     """`name(L:x)` / `name(1,W:x)`: the editor accepts a pointer-size prefix (L: W: B:) in an argument only for a keyword
     function or a PROCEDURE/FUNCTION the listing declares. For any other name (a library routine the decompiler could not
     name) it refuses the whole line and stores it as a comment."""
@@ -6465,7 +6465,7 @@ def _check_call_prefix_args(line: str) -> None:
         if not any(re.match(r"\s*[LWBlwb]:", a) for a in _split_top_level_commas(inner)):
             continue
         up = name.upper()
-        if (((up + "(") in PFT_TEXT_TO_CODE or (up + "(") in SFT_TEXT_TO_CODE) and t[:m.start()].strip()) or name.lower() in _USER_PROC_NAMES:
+        if (((up + "(") in PFT_TEXT_TO_CODE or (up + "(") in SFT_TEXT_TO_CODE) and t[:m.start()].strip()) :
             continue
         raise GfaTokenizeError("%s(...) with a pointer prefix argument is not a declared procedure" % name)
 
@@ -6720,6 +6720,22 @@ def _signatures(target: str) -> dict:
     return _SIGNATURES[target]
 
 
+_BAREKW_RES = {}
+
+
+def _barekw_res():
+    """(refuse, bang) compiled patterns for the value keywords (ERR, FATAL, TIMER ...), or None."""
+    if "v" not in _BAREKW_RES:
+        names = _signatures("36").get("barekw")
+        if names:
+            alt = "|".join(names)
+            pre = r"(?<![A-Za-z0-9_.$%&|!#@])("
+            _BAREKW_RES["v"] = (re.compile(pre + alt + r")[%&|#]", re.IGNORECASE), re.compile(pre + alt + r")!", re.IGNORECASE))
+        else:
+            _BAREKW_RES["v"] = None
+    return _BAREKW_RES["v"]
+
+
 _SPECIAL_ARG_WORD_RE = re.compile(
     r"(?<![A-Za-z0-9_.$%&|!#])(?:TO|DOWNTO|STEP|AS|OFFSET|USING|WITH|GOSUB|GOTO|THEN|ELSE|OFF|ON|CONT|STOP|BY|FN|AT|TAB|SPC)(?![A-Za-z0-9_.$%&|!#])",
     re.IGNORECASE)
@@ -6895,8 +6911,8 @@ def _check_line_syntax(line: str) -> None:
         prev = ch
     if stack:
         raise GfaTokenizeError("unbalanced parentheses")
-    if TOKENIZE_TARGET != "378" and _signatures("36").get("barekw"):
-        _bk = re.search(r"(?<![A-Za-z0-9_.$%&|!#@])(" + "|".join(_signatures("36")["barekw"]) + r")[%&|#]", t, re.IGNORECASE)
+    if TOKENIZE_TARGET != "378" and _barekw_res():
+        _bk = _barekw_res()[0].search(t)
         if _bk:
             raise GfaTokenizeError("%s%s: a keyword cannot carry a variable sigil" % (_bk.group(1), t[_bk.end() - 1]))
     if re.search(r"(?:^|[~=+\-*/(,])\s*[Cc]:\s*[A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?(?![A-Za-z0-9_.%$&|!#]|\s*\()", t):
@@ -7029,10 +7045,10 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
                 continue
             _snap = pool.snapshot() if rejected is not None else None
             try:
-                if target != "378" and _signatures("36").get("barekw") and "!" in line:
-                    line = re.sub(r"(?<![A-Za-z0-9_.$%&|!#@])(" + "|".join(_signatures("36")["barekw"]) + r")!", r"\1 !", line, flags=re.IGNORECASE)
+                if target != "378" and "!" in line and _barekw_res():
+                    line = _barekw_res()[1].sub(r"\1 !", line)
                 _check_line_syntax(line)
-                _check_call_prefix_args(line)
+                _check_call_prefix_args(line, pool)
                 _check_assignment_types(line, _has_defstr)
                 _check_statement_signature(line, target)
                 content = merge_encode_line(line, state, target=target)
