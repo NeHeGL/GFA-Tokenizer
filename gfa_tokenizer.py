@@ -2214,12 +2214,12 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # fixed (always-numeric) choice.
                 num_code, str_code = AMBIGUOUS_OP_CODES[op_key]
                 _ls = last_was_string
-                if op_key != "+" and last_cmp_end >= 0 and not re.search(r"[()]|(?<![A-Za-z0-9_.$%&|!#])(?:AND|OR|XOR|EQV|IMP|NOT)(?![A-Za-z0-9_.$%&|!#])", text[last_cmp_end:pos], re.IGNORECASE):
-                    _ls = False             # a<>""<>0: the second <> compares the NUMBER the first one produced
+                if op_key != "+" and last_cmp_end >= 0 and not re.search(r"[(),]|(?<![A-Za-z0-9_.$%&|!#])(?:AND|OR|XOR|EQV|IMP|NOT)(?![A-Za-z0-9_.$%&|!#])", text[last_cmp_end:pos], re.IGNORECASE):
+                    _ls = False             # a$<>""<>0: the second <> compares the NUMBER the string comparison before it produced
                 out.append(str_code if _ls else num_code)
                 just_saw_value = False
                 if op_key != "+":
-                    last_cmp_end = newpos
+                    last_cmp_end = newpos if _ls else -1          # only a STRING comparison completes before the next one starts
                 if not _ls:
                     # Every AMBIGUOUS_OP_CODES entry ('+' and all eight
                     # comparisons) is a binary operator when numeric --
@@ -6614,18 +6614,35 @@ def _arith_type(expr: str) -> str:
 
 
 def _compare_type(expr: str) -> str:
-    """With a comparison present the editor only checks the two operands NEXT TO each comparison (`VAL(e$)+e$<>""` and
-    `1+a$="b"` are fine; `a$="b"="c"` is not), and the result is a number."""
+    """The editor checks the operands NEXT TO each comparison (`VAL(e$)+e$<>""` and `1+a$="b"` are fine, `a$="b"="c"` is
+    not) and a comparison yields a number. Two comparisons with nothing between them chain left to right
+    (`a$<>""<>0`); when the middle operand does not fit the first comparison, the second runs first
+    (`n<=s$="4"` is `n<=(s$="4")`); arithmetic between them leaves each comparison its own neighbours."""
     cparts = _split_top(expr, ("<>", "<=", ">=", "=<", "=>", "<", ">", "="))
     if len(cparts) == 1:
         return _arith_type(expr)
-    prev = _last_operand_type(cparts[0][1])
-    for k in range(1, len(cparts)):
-        right = _first_operand_type(cparts[k][1])
-        if prev != right:
+    n = len(cparts)
+    first = [_first_operand_type(t) for _, t in cparts]
+    last = [_last_operand_type(t) for _, t in cparts]
+    single = [not _has_arith_op(t) for _, t in cparts]
+    left = last[0]
+    j = 0                                          # the comparison between part j and part j+1
+    while j < n - 1:
+        right = first[j + 1]
+        if left == right:
+            nxt = "N" if single[j + 1] else last[j + 1]
+        elif single[j + 1] and j + 2 < n and left == "N" and last[j + 1] == first[j + 2]:
+            j += 1                                 # n <= (s$ = "x")
+            nxt = "N" if single[j + 1] else last[j + 1]
+        else:
             raise GfaTokenizeError("comparing a string with a number")
-        prev = "N"                                       # the next comparison sees this one's result
+        left = nxt
+        j += 1
     return "N"
+
+
+def _has_arith_op(expr: str) -> bool:
+    return len(_split_top(expr, ("+", "-", "*", "/", "^", "\\", "MOD", "DIV"))) > 1
 
 
 def _first_operand_type(expr: str) -> str:
