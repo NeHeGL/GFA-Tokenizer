@@ -6381,7 +6381,7 @@ def _uses_378_expression_names(text: str, bare: bool = False) -> list[str]:
         # leading indentation carries nothing here, and the patterns below start with adjacent \s* runs that backtrack
         # quadratically on very deeply indented lines
         t = re.sub(r'"[^"]*"', '""', ln.lstrip(" \t"))         # string literals
-        t = re.sub(r"^\s*(?:'|REM|!|DATA).*$", "", t, flags=re.IGNORECASE)      # comment / DATA lines
+        t = re.sub(r"^\s*(?:'|REM\b|!|DATA\b).*$", "", t, flags=re.IGNORECASE)      # comment / DATA lines
         t = re.sub(r"\s[!'].*$", "", t)                         # trailing comments
         code.append(t)
     body = chr(10).join(code)
@@ -6578,7 +6578,7 @@ _ADDR_OF_RE = re.compile(r"(^|[(,+\-*/^=<>])(\s*)\*\s*[A-Za-z_][A-Za-z0-9_.]*[%$
 
 
 def _arith_type(expr: str) -> str:
-    expr = _ADDR_OF_RE.sub(r" 0", expr)              # *a$ is the ADDRESS of a$ (a number)
+    expr = _ADDR_OF_RE.sub(r"\1\2 0", expr)              # *a$ is the ADDRESS of a$ (a number)
     parts = _split_top(expr, ("+", "-", "*", "/", "^", "\\", "MOD", "DIV"))
     types = []
     ops = []
@@ -6781,6 +6781,8 @@ def _glued_args_fit(keyword: str, rest: str) -> bool:
     table = _signatures("36")["st"].get(keyword.upper())
     if not table or _has_top_level_compare(rest):         # (callers$(x%)=...: an assignment to a name, not CALL ers$...)
         return False
+    if rest[:1].isdigit():
+        return False                                          # sound4(15,1): a procedure call, not SOUND 4(15,1)
     args = _split_top_level_commas(rest)
     pat = []
     for a in args:
@@ -6893,6 +6895,10 @@ def _check_line_syntax(line: str) -> None:
         prev = ch
     if stack:
         raise GfaTokenizeError("unbalanced parentheses")
+    if TOKENIZE_TARGET != "378" and _signatures("36").get("barekw"):
+        _bk = re.search(r"(?<![A-Za-z0-9_.$%&|!#@])(" + "|".join(_signatures("36")["barekw"]) + r")[%&|#]", t, re.IGNORECASE)
+        if _bk:
+            raise GfaTokenizeError("%s%s: a keyword cannot carry a variable sigil" % (_bk.group(1), t[_bk.end() - 1]))
     if re.search(r"(?:^|[~=+\-*/(,])\s*[Cc]:\s*[A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?(?![A-Za-z0-9_.%$&|!#]|\s*\()", t):
         raise GfaTokenizeError("C: call without an argument list")
     if re.search(r"(?<![A-Za-z0-9_.$%&|!#@])(?:\d+(?:\.\d*)?|&[Hh][0-9A-Fa-f]+|&[Oo][0-7]+|&[Bb][01]+)\(", t):
@@ -7023,6 +7029,8 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
                 continue
             _snap = pool.snapshot() if rejected is not None else None
             try:
+                if target != "378" and _signatures("36").get("barekw") and "!" in line:
+                    line = re.sub(r"(?<![A-Za-z0-9_.$%&|!#@])(" + "|".join(_signatures("36")["barekw"]) + r")!", r"\1 !", line, flags=re.IGNORECASE)
                 _check_line_syntax(line)
                 _check_call_prefix_args(line)
                 _check_assignment_types(line, _has_defstr)
