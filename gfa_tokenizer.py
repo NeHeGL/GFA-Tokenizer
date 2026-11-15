@@ -6798,9 +6798,16 @@ def _check_statement_signature(line: str, target: str) -> None:
     if len(args) > 6:
         return
     pat = []
-    for a_ in args:
+    _sa = _signatures(target).get("starray", {})                       # statements that take a whole array (numeric / string)
+    for i_, a_ in enumerate(args):
         a_ = a_.strip()
-        if not a_ or a_.endswith("()"):
+        if not a_:
+            return
+        if a_.endswith("()"):
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?\(\)", a_):
+                return                                       # C:name(), @proc() ...: a call, not a whole array
+            if not _sa.get("S" if a_[:-2].endswith("$") else "N", {}).get(name):
+                raise GfaTokenizeError("%s takes no whole array as argument %d" % (name, i_ + 1))
             return
         try:
             pat.append(_expr_type(a_[1:] if a_[0] == "#" else a_))       # #1 is a channel (number), #title$ a string
