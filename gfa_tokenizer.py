@@ -6385,6 +6385,32 @@ def _cut_bang_comment(t: str) -> str:
     return t
 
 
+_CALL_WITH_PREFIX_RE = re.compile(r"(?<![A-Za-z0-9_.$%&|!#])@?([A-Za-z_][A-Za-z0-9_.]*)\(")
+
+
+def _check_call_prefix_args(line: str) -> None:
+    """`name(L:x)` / `name(1,W:x)`: the editor accepts a pointer-size prefix (L: W: B:) in an argument only for a keyword
+    function or a PROCEDURE/FUNCTION the listing declares. For any other name (a library routine the decompiler could not
+    name) it refuses the whole line and stores it as a comment."""
+    if _SYNTAX_SKIP_RE.match(line) or not re.search(r"[LWBlwb]:", line):
+        return
+    t = re.sub(r'"[^"]*"', '""', line)
+    for m in _CALL_WITH_PREFIX_RE.finditer(t):
+        name = m.group(1)
+        i = m.end()
+        depth, j = 1, i
+        while j < len(t) and depth:
+            depth += (t[j] == "(") - (t[j] == ")")
+            j += 1
+        inner = t[i:j - 1]
+        if not any(re.match(r"\s*[LWBlwb]:", a) for a in _split_top_level_commas(inner)):
+            continue
+        up = name.upper()
+        if (up + "(") in PFT_TEXT_TO_CODE or (up + "(") in SFT_TEXT_TO_CODE or name.lower() in _USER_PROC_NAMES:
+            continue
+        raise GfaTokenizeError("%s(...) with a pointer prefix argument is not a declared procedure" % name)
+
+
 def _check_line_syntax(line: str) -> None:
     """The editor refuses expressions that are malformed on their face -- unbalanced or empty parentheses, `)(`, `[..]`,
     a comma next to a parenthesis, or an operator with nothing after it (`x=a+`, `x=(a+)`, `d5=((a7)+)`). Checked against the
@@ -6537,6 +6563,7 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
             _snap = pool.snapshot() if rejected is not None else None
             try:
                 _check_line_syntax(line)
+                _check_call_prefix_args(line)
                 content = merge_encode_line(line, state, target=target)
             except GfaTokenizeError as exc:
                 if rejected is not None:
