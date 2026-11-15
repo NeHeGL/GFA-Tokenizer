@@ -3260,6 +3260,22 @@ def encode_line(
                 and (not _expr_starts_string(_rest) or _has_top_level_compare(_rest))
                 and (_first != _kw.lower() or (_first not in _USER_PROC_NAMES and not pool.has(11, _first)))):
             body = _kw + ' "' + _rest + '"'      # (a procedure that merely STARTS with the keyword does not protect it)
+    # OPEN mode,#ch,file[,len]: where a string belongs (the mode and the file name) text that is not a string expression is
+    # taken literally, exactly as for LOAD x (found by probing every statement with numeric variables).
+    _mo = re.match(r"^(OPEN)\s+(.*)$", body.strip(), re.IGNORECASE | re.DOTALL)
+    if _mo and _mo.group(2) and TOKENIZE_TARGET != "378":
+        _oargs = _split_top_level_commas(_mo.group(2))
+        if len(_oargs) in (3, 4):
+            for _oi in (0, 2):
+                _a = _oargs[_oi].strip()
+                if _a and '"' not in _a:
+                    try:
+                        _is_str = _expr_type(_a) == "S"
+                    except (_TypeUnknown, GfaTokenizeError):
+                        _is_str = True
+                    if not _is_str:
+                        _oargs[_oi] = '"' + _a + '"'
+            body = _mo.group(1) + " " + ",".join(_oargs)
     if re.fullmatch(r"[A-Za-z][A-Za-z0-9_.]*[%$&|!#]?(\(.*\))?", body.strip()) and body.strip().lower().split("(")[0] not in _USER_PROC_NAMES and not pool.has(11, body.strip().split("(")[0]):
         # the editors split a leading statement keyword off a glued identifier:
         # 'colorize' -> COLOR ize, 'readstr' -> READ str (gen_bare_kw.py lists the keywords)
@@ -3277,6 +3293,8 @@ def encode_line(
                     globals()["_CURRENT_DECLARED_ARRAYS"] = _CURRENT_DECLARED_ARRAYS | {_rest.split("(")[0].lower()}
                 elif "(" in _rest and _k not in getattr(_gb, "GLUED_STR_" + _t):
                     break       # 'getchr(ch$)': the argument list does not fit the keyword -> a call
+                if _k in getattr(_gb, "GLUED_STR_" + _t) and '"' in _rest:
+                    break       # a quote in the rest makes it an expression (liste$(i%)=a$+"x"), not file-name text
                 if _k in getattr(_gb, "GLUED_STR_" + _t) and not _rest.endswith("$"):
                     _rest = '"' + _rest + '"'           # DIR str -> DIR "str": the text is a string literal
                 elif _k in getattr(_gb, "GLUED_CHAN_" + _t):
@@ -6502,7 +6520,11 @@ def _atom_type(atom: str) -> str:
     return "S" if m.group(3) == "$" else "N"
 
 
+_ADDR_OF_RE = re.compile(r"(^|[(,+\-*/^=<>])(\s*)\*\s*[A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?(?:\([^()]*\))?")
+
+
 def _arith_type(expr: str) -> str:
+    expr = _ADDR_OF_RE.sub(r" 0", expr)              # *a$ is the ADDRESS of a$ (a number)
     parts = _split_top(expr, ("+", "-", "*", "/", "^", "\\", "MOD", "DIV"))
     types = []
     ops = []
@@ -6713,7 +6735,7 @@ def _check_statement_signature(line: str, target: str) -> None:
             return
         try:
             pat.append(_expr_type(a_[1:] if a_[0] == "#" else a_))       # #1 is a channel (number), #title$ a string
-        except (_TypeUnknown, GfaTokenizeError):
+        except _TypeUnknown:
             return
     allowed = table.get(str(len(args)))
     if allowed is None or "".join(pat) not in allowed:
@@ -6763,7 +6785,7 @@ def _check_line_syntax(line: str) -> None:
     if stack:
         raise GfaTokenizeError("unbalanced parentheses")
     if TOKENIZE_TARGET != "378" and not re.match(r"\s*(?:MAT|ARRAY)", t, re.IGNORECASE):       # (MAT x()=y(): whole arrays are the point)
-        for _em in re.finditer(r"[=+\-/^<>]\s*([A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?)\(\)", t):
+        for _em in re.finditer(r"(?:[=+\-/^<>]|(?<![A-Za-z0-9_.$%&|!#])(?:IF|WHILE|UNTIL|AND|OR|XOR|NOT))\s*([A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?)\(\)", t, re.IGNORECASE):
             if _em.group(1).upper() not in _signatures("36").get("empty", ()):      # keywords that take an empty () as a value (APPL_INIT(), FRE())
                 raise GfaTokenizeError("empty parentheses after a name that takes arguments, used as a value")
     tt = t.rstrip()
