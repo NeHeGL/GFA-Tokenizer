@@ -3116,6 +3116,7 @@ def _split_trailing_comment(text: str) -> tuple[str, str | None]:
             re.search(r"[A-Za-z_][A-Za-z0-9_.]*$", text[:i]) is not None
             and re.search(r"&[HOX][0-9A-Fa-f]*$", text[:i], re.IGNORECASE) is None
             and re.search(r"(?<![A-Za-z0-9_.])(?:FALSE|TRUE)$", text[:i], re.IGNORECASE) is None   # constants take no sigil
+            and not (TOKENIZE_TARGET != "378" and _barekw_res() and _barekw_res()[2].search(text[:i]))      # ERR! / FATAL!: the keyword, then a comment
             and re.fullmatch(r"\s*(?:ELSE|ENDIF|DO|LOOP|REPEAT|WEND|ENDSELECT|ENDFUNC|DEFAULT|RETURN|ENDPROC)\s*", text[:i], re.IGNORECASE) is None   # a bare block keyword: ELSE!comment
         )
         if looks_like_sigil:
@@ -6730,7 +6731,7 @@ def _barekw_res():
         if names:
             alt = "|".join(names)
             pre = r"(?<![A-Za-z0-9_.$%&|!#@])("
-            _BAREKW_RES["v"] = (re.compile(pre + alt + r")[%&|#]", re.IGNORECASE), re.compile(pre + alt + r")!", re.IGNORECASE))
+            _BAREKW_RES["v"] = (re.compile(pre + alt + r")[%&|#]", re.IGNORECASE), re.compile(pre + alt + r")!", re.IGNORECASE), re.compile(pre + alt + r")$", re.IGNORECASE))
         else:
             _BAREKW_RES["v"] = None
     return _BAREKW_RES["v"]
@@ -7045,8 +7046,6 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
                 continue
             _snap = pool.snapshot() if rejected is not None else None
             try:
-                if target != "378" and "!" in line and _barekw_res():
-                    line = _barekw_res()[1].sub(r"\1 !", line)
                 _check_line_syntax(line)
                 _check_call_prefix_args(line, pool)
                 _check_assignment_types(line, _has_defstr)
