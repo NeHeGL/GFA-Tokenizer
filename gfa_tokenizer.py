@@ -1025,7 +1025,8 @@ def _enclosing_float_ctx(text: str, pos: int) -> bool:
                     k = text[:i].rstrip()
                     # plain group, but not an argument-less call or array subscript
                     return True
-                return name in _float_arg_funcs() and (text[pos - 1:pos] == "(" or text[:pos].rstrip()[-1:] == "(" or name in ("MAX", "MIN"))
+                return (name in _float_arg_funcs() and (text[pos - 1:pos] == "(" or text[:pos].rstrip()[-1:] == "(" or name in ("MAX", "MIN"))
+                        and (TOKENIZE_TARGET == "378" or _fn_signature_ok(name + "(", text, i + 1, len(text))))      # (arguments that fit no form: an array element, not a float call)
             depth -= 1
         i -= 1
     return False
@@ -1873,6 +1874,11 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
         if (kw is not None and varref is not None and text[pos:kw[1]].upper() in ("MID$(", "LEFT$(", "RIGHT$(")
                 and _numeric_first_arg(_split_top_level_commas(text[kw[1]:end])[0].rstrip(") "))):
             kw = None             # a number where the string belongs: the editors read mid$(3,10) as an element of a string array
+        if varref is not None and varref[2] and TOKENIZE_TARGET != "378":
+            if sft is not None and text[pos:sft[1]].endswith("(") and not _fn_signature_ok(text[pos:sft[1]], text, sft[1], end):
+                sft = None          # MID$(a$) and friends: no such form, so the editor reads a string-array element
+            if kw is not None and text[pos:kw[1]].endswith("(") and not _fn_signature_ok(text[pos:kw[1]], text, kw[1], end):
+                kw = None
         if _DECL_NAMES_ONLY and varref is not None and text[pos:pos + 3].upper() != "VAR":
             kw = None
             sft = None
@@ -2527,6 +2533,27 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 last_was_string = rstack.pop() if rstack else False
                 last_was_string_literal = False
                 just_saw_value = True
+                continue
+            if matched_upper == "EXEC(" and TOKENIZE_TARGET != "378" and not _fn_signature_ok("EXEC(", text, newpos, end):
+                # EXEC(0): the arguments fit no form of EXEC, so the editor reads an element of an array called exec
+                _ti = _bare_arr_type("exec")
+                _ii = pool.get_or_add(_ti, text[pos:pos + 4])
+                if _ii < 256:
+                    out.append(224 + _ti)
+                    out.append(_ii)
+                else:
+                    out.append(240 + _ti)
+                    push16(out, _ii)
+                _check_subscripts(text, newpos, end)
+                pos = newpos
+                pstack.append(None)
+                rstack.append(False)
+                arr_levels.append(len(pstack))
+                array_open = True
+                zero_filler = True
+                last_was_string = False
+                last_was_string_literal = False
+                just_saw_value = False
                 continue
             if matched_upper == "EXEC(":
                 depth2 = 1
@@ -6881,7 +6908,7 @@ def _check_line_syntax(line: str) -> None:
                     and not re.search(r"(?:^|[^A-Za-z0-9_.$%&|!#])FN\s*$", t[:_kc.start()], re.IGNORECASE)):
                 raise GfaTokenizeError("%s() with no arguments" % _kc.group(1))
     if TOKENIZE_TARGET != "378" and not re.match(r"\s*(?:MAT|ARRAY)", t, re.IGNORECASE):       # (MAT x()=y(): whole arrays are the point)
-        for _em in re.finditer(r"(?:[=+\-/^<>]|(?<![A-Za-z0-9_.$%&|!#])(?:IF|WHILE|UNTIL|AND|OR|XOR|NOT))\s*([A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?)\(\)", t, re.IGNORECASE):
+        for _em in re.finditer(r"(?:[=+\-/^<>]|(?<![A-Za-z0-9_.$%&|!#])(?:IF|WHILE|UNTIL|AND|OR|XOR|NOT))\s*(?:\(\s*)*([A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?)\(\)", t, re.IGNORECASE):
             if _em.group(1).upper() not in _signatures("36").get("empty", ()):      # keywords that take an empty () as a value (APPL_INIT(), FRE())
                 raise GfaTokenizeError("empty parentheses after a name that takes arguments, used as a value")
     tt = t.rstrip()
