@@ -6762,8 +6762,10 @@ def _check_line_syntax(line: str) -> None:
         prev = ch
     if stack:
         raise GfaTokenizeError("unbalanced parentheses")
-    if re.search(r"[=+\-*/^<>]\s*[A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?\(\)", t):
-        raise GfaTokenizeError("empty parentheses after a name used as a value")
+    if TOKENIZE_TARGET != "378" and not re.match(r"\s*(?:MAT|ARRAY)", t, re.IGNORECASE):       # (MAT x()=y(): whole arrays are the point)
+        for _em in re.finditer(r"[=+\-/^<>]\s*([A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?)\(\)", t):
+            if _em.group(1).upper() not in _signatures("36").get("empty", ()):      # keywords that take an empty () as a value (APPL_INIT(), FRE())
+                raise GfaTokenizeError("empty parentheses after a name that takes arguments, used as a value")
     tt = t.rstrip()
     if tt and tt[-1] in "+-*/^=<>" or _DANGLING_WORD_RE.search(tt):
         raise GfaTokenizeError("operator with nothing after it")
