@@ -6478,6 +6478,22 @@ def _split_top(expr: str, seps) -> list:
     return out
 
 
+_BRACE_NAMES = ("LONG", "WORD", "BYTE", "SINGLE", "DOUBLE", "INT", "CHAR", "CARD")
+_BRACE_LHS_RE = re.compile(r"^\s*(" + "|".join(_BRACE_NAMES) + r")\s*\{", re.IGNORECASE)
+
+
+def _matching_brace(text: str, open_idx: int) -> int:
+    depth = 0
+    for k in range(open_idx, len(text)):
+        if text[k] == "{":
+            depth += 1
+        elif text[k] == "}":
+            depth -= 1
+            if depth == 0:
+                return k
+    return -1
+
+
 def _atom_type(atom: str) -> str:
     """'S' or 'N' for one operand (no top-level binary operators in it)."""
     a = atom.strip()
@@ -6511,8 +6527,12 @@ def _atom_type(atom: str) -> str:
     m = re.match(r"(@|FN\s+)?([A-Za-z_][A-Za-z0-9_.]*)([%$&|!#]?)", a, re.IGNORECASE)
     if not m:
         raise _TypeUnknown
-    if m.group(2).upper() == "CHAR" and a[m.end():m.end() + 1] == "{":
-        return "S"
+    if m.group(2).upper() in _BRACE_NAMES and a[m.end():m.end() + 1] == "{":
+        close = _matching_brace(a, m.end())
+        if close > 0:
+            if _expr_type(a[m.end() + 1:close]) != "N":
+                raise GfaTokenizeError("a string where the address of %s{} belongs" % m.group(2).upper())
+        return "S" if m.group(2).upper() == "CHAR" else "N"
     if m.group(2).upper() in ("SUCC", "PRED", "MAX", "MIN") and a[m.end():m.end() + 1] == "(":
         raise _TypeUnknown                                # work on strings as well as numbers
     if m.group(2).upper() in ("V", "L", "W", "B", "C") and a[m.end():m.end() + 1] == ":":
@@ -6599,6 +6619,24 @@ def _check_assignment_types(line: str, has_defstr: bool) -> None:
     t = re.sub(r'"[^"]*"', lambda m: '"' + "x" * (len(m.group(0)) - 2) + '"', line)
     t = re.sub(r"'.*$", "", t)
     t = _cut_bang_comment(t)
+    mb = _BRACE_LHS_RE.match(t)
+    if mb:                                                    # LONG{addr}=expr, CHAR{addr}=string
+        close = _matching_brace(t, mb.end() - 1)
+        if close < 0:
+            return
+        rest = t[close + 1:].lstrip()
+        if not rest.startswith("=") or rest[1:2] in ("=", "<", ">"):
+            return
+        try:
+            if _expr_type(t[mb.end():close]) != "N":
+                raise GfaTokenizeError("a string where the address of %s{} belongs" % mb.group(1).upper())
+            want = "S" if mb.group(1).upper() == "CHAR" else "N"
+            got = _expr_type(rest[1:].strip())
+        except _TypeUnknown:
+            return
+        if got != want:
+            raise GfaTokenizeError("a %s expression assigned to %s{}" % ("string" if got == "S" else "numeric", mb.group(1).upper()))
+        return
     m = _ASSIGN_LHS_RE.match(t)
     if not m:
         return
