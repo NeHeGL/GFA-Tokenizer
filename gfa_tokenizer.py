@@ -1976,6 +1976,22 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 _r = rstack.pop()
                 if _r is not None:
                     last_was_string = _r
+                elif matched == ")" and last_was_string:
+                    # a plain group that holds a comparison (`(f$<>"bis")`, `(a$="x" OR b%=1)`) is a number, whatever its
+                    # last operand was
+                    _ci = newpos - 1
+                    if 0 <= _ci < len(text) and text[_ci] == ")":
+                        _d, _k = 0, _ci
+                        while _k >= 0:
+                            if text[_k] == ")":
+                                _d += 1
+                            elif text[_k] == "(":
+                                _d -= 1
+                                if _d == 0:
+                                    break
+                            _k -= 1
+                        if _k >= 0 and _has_top_level_compare(text[_k + 1:_ci]):
+                            last_was_string = False
             if op_key == "*" and not just_saw_value:
                 # Unary '*' ("address of": PEEK(*a$+5)) is the two-byte
                 # function token d0 bd, not a multiply.
