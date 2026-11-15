@@ -6802,6 +6802,10 @@ def _check_statement_signature(line: str, target: str) -> None:
             pat.append(_expr_type(a_[1:] if a_[0] == "#" else a_))       # #1 is a channel (number), #title$ a string
         except _TypeUnknown:
             return
+    ok_pos = _signatures(target).get("stprefix", {}).get(name, {}).get(str(len(args)), [])
+    for i_, a_ in enumerate(args):
+        if re.match(r"\s*[LWBlwb]:", a_) and i_ not in ok_pos:
+            raise GfaTokenizeError("%s takes no pointer prefix on argument %d" % (name, i_ + 1))
     allowed = table.get(str(len(args)))
     if allowed is None or "".join(pat) not in allowed:
         raise GfaTokenizeError("%s does not take %d argument(s) of this kind" % (name, len(args)))
@@ -6849,6 +6853,20 @@ def _check_line_syntax(line: str) -> None:
         prev = ch
     if stack:
         raise GfaTokenizeError("unbalanced parentheses")
+    if re.search(r"(?:^|[~=+\-*/(,])\s*[Cc]:\s*[A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?(?![A-Za-z0-9_.%$&|!#]|\s*\()", t):
+        raise GfaTokenizeError("C: call without an argument list")
+    if re.search(r"(?<![A-Za-z0-9_.$%&|!#@])(?:\d+(?:\.\d*)?|&[Hh][0-9A-Fa-f]+|&[Oo][0-7]+|&[Bb][01]+)\(", t):
+        raise GfaTokenizeError("a number directly followed by '('")
+    _hm = re.match(r"\s*([A-Za-z_][A-Za-z0-9_.]*)\(\s*#", t)
+    if _hm and (_hm.group(1).upper() + " ") not in {k.upper() for k in GFALCT if k.endswith(" ")} and _hm.group(1).upper() not in {k.strip().upper() for k in GFALCT}:
+        raise GfaTokenizeError("%s(#...) is not a statement" % _hm.group(1))
+    if TOKENIZE_TARGET != "378":
+        for _kc in re.finditer(r"(?<![A-Za-z0-9_.$%&|!#@])([A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?)\(\)", t):
+            _fa = _signatures("36")["fn"].get(_kc.group(1).upper() + "(")
+            if (_fa and "0" not in _fa and _kc.group(1).upper() not in _signatures("36").get("empty", ())
+                    and _kc.group(1).lower() not in _DECLARED_DIM_NAMES
+                    and not re.search(r"(?:^|[^A-Za-z0-9_.$%&|!#])FN\s*$", t[:_kc.start()], re.IGNORECASE)):
+                raise GfaTokenizeError("%s() with no arguments" % _kc.group(1))
     if TOKENIZE_TARGET != "378" and not re.match(r"\s*(?:MAT|ARRAY)", t, re.IGNORECASE):       # (MAT x()=y(): whole arrays are the point)
         for _em in re.finditer(r"(?:[=+\-/^<>]|(?<![A-Za-z0-9_.$%&|!#])(?:IF|WHILE|UNTIL|AND|OR|XOR|NOT))\s*([A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?)\(\)", t, re.IGNORECASE):
             if _em.group(1).upper() not in _signatures("36").get("empty", ()):      # keywords that take an empty () as a value (APPL_INIT(), FRE())
