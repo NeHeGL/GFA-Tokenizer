@@ -6609,6 +6609,75 @@ def _check_assignment_types(line: str, has_defstr: bool) -> None:
             "string" if rt == "S" else "numeric", "string" if lhs_type == "S" else "numeric"))
 
 
+_SIGNATURES = {}
+
+
+def _signatures(target: str) -> dict:
+    """Per keyword and argument count, the numeric/string patterns the real editor accepts (tools/probe_signatures.py)."""
+    if target not in _SIGNATURES:
+        try:
+            _SIGNATURES[target] = json.loads(_resource_path("gfa_signatures_%s.json" % target).read_text(encoding="utf-8"))
+        except OSError:
+            _SIGNATURES[target] = {"fn": {}, "st": {}}
+    return _SIGNATURES[target]
+
+
+_SPECIAL_ARG_WORD_RE = re.compile(
+    r"(?<![A-Za-z0-9_.$%&|!#])(?:TO|DOWNTO|STEP|AS|OFFSET|USING|WITH|GOSUB|GOTO|THEN|ELSE|OFF|ON|CONT|STOP|BY|FN|AT|TAB|SPC)(?![A-Za-z0-9_.$%&|!#])",
+    re.IGNORECASE)
+_STATEMENT_HEAD_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_.]*)[ \t]+(\S.*)$")
+
+
+_SIGNATURE_SKIP = frozenset((
+    "LOOP", "DO", "CASE", "LOCAL", "WHILE", "UNTIL", "IF", "ELSE", "FOR", "NEXT", "SELECT", "DEFFN", "DIM", "ERASE",
+    "GLOBAL", "REPEAT", "WEND", "ENDIF", "RETURN", "FUNCTION", "PROCEDURE", "EXIT", "DATA", "RESTORE", "GOTO", "GOSUB",
+))
+
+
+def _check_statement_signature(line: str, target: str) -> None:
+    """The editor stores `KEYWORD args` as a comment when the arguments do not fit any form of the keyword (`FILL 176`,
+    `ALERT 3,"x",1,"y"`): wrong count or a string where a number belongs. Only plain comma-separated expressions of a
+    fixed-shape keyword are judged; control statements, variadic ones (INPUT, READ, ...) and anything with
+    TO/STEP/AS/#/; ... are left to the tokenizer."""
+    if target != "36" or _SYNTAX_SKIP_RE.match(line):
+        return
+    masked = re.sub(r'"[^"]*"', lambda m: '"' + "x" * (len(m.group(0)) - 2) + '"', line)
+    masked = re.sub(r"'.*$", "", masked)
+    masked = _cut_bang_comment(masked)
+    m = _STATEMENT_HEAD_RE.match(masked)
+    if not m:
+        return
+    name = m.group(1).upper()
+    if name in _SIGNATURE_SKIP:
+        return
+    table = _signatures(target)["st"].get(name)
+    if not table or name.lower() in _USER_PROC_NAMES or "7" in table:
+        return                                            # unknown keyword, or a variadic one (probed up to 7 arguments)
+    rest = m.group(2).strip()
+    if not rest or rest[0] in "=(" or ";" in rest or re.match(r"#\s*[\"A-Za-z_]", rest):
+        return                                            # (`FILESELECT #title$,...`: # introduces a title, not a channel)
+    first = re.match(r"[A-Za-z]+", rest)
+    if first and (first.group(0).upper() in _signatures(target)["st"] or first.group(0).upper() in ("INPUT", "KILL", "OFF", "ON")):
+        return                                            # a sub-keyword follows (LINE INPUT, MENU KILL, ...)
+    if _SPECIAL_ARG_WORD_RE.search(rest):
+        return
+    args = _split_top_level_commas(rest)
+    if len(args) > 6:
+        return
+    pat = []
+    for a_ in args:
+        a_ = a_.strip()
+        if not a_ or a_.endswith("()"):
+            return
+        try:
+            pat.append(_expr_type(a_[1:] if a_[0] == "#" else a_))       # #1 is a channel (number), #title$ a string
+        except (_TypeUnknown, GfaTokenizeError):
+            return
+    allowed = table.get(str(len(args)))
+    if allowed is None or "".join(pat) not in allowed:
+        raise GfaTokenizeError("%s does not take %d argument(s) of this kind" % (name, len(args)))
+
+
 def _check_line_syntax(line: str) -> None:
     """The editor refuses expressions that are malformed on their face -- unbalanced or empty parentheses, `)(`, `[..]`,
     a comma next to a parenthesis, or an operator with nothing after it (`x=a+`, `x=(a+)`, `d5=((a7)+)`). Checked against the
@@ -6764,6 +6833,7 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
                 _check_line_syntax(line)
                 _check_call_prefix_args(line)
                 _check_assignment_types(line, _has_defstr)
+                _check_statement_signature(line, target)
                 content = merge_encode_line(line, state, target=target)
             except GfaTokenizeError as exc:
                 if rejected is not None:

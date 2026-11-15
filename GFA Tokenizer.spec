@@ -5,7 +5,7 @@ a = Analysis(
     ['gfa_tokenizer.py'],
     pathex=[],
     binaries=[],
-    datas=[('gfa_token_tables.json', '.'), ('gfa_dialect_data.json', '.'), ('icon.ico', '.')],
+    datas=[('gfa_token_tables.json', '.'), ('gfa_dialect_data.json', '.'), ('gfa_signatures_36.json', '.'), ('icon.ico', '.')],
     hiddenimports=['gfa_float378', 'gfa_bare_kw'],
     hookspath=[],
     hooksconfig={},
