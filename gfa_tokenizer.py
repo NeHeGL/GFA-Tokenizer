@@ -3042,7 +3042,7 @@ def _v_h_data_rhs(rhs: str, pool: IdentPool) -> bytes:
 # genuinely ambiguous against a plain numeric literal there and is
 # deliberately NOT widened here.
 _LABEL_RE = re.compile(r"^([A-Za-z0-9_][A-Za-z0-9_.]*):\s*$")
-_FILE_STMT_RE = re.compile(r"^(chain|chdir|dir|dump|files|kill|list|llist|load|mkdir|psave|rmdir|run|save)(.*)$", re.IGNORECASE | re.DOTALL)
+_FILE_STMT_RE = re.compile(r"^(chain|chdir|dir|dump|files(?!elect)|kill|list|llist|load|mkdir|psave|rmdir|run|save)(.*)$", re.IGNORECASE | re.DOTALL)
 # Statements that take the rest of the line as a file name / string: a line that STARTS with one of them is that statement
 # even when it ends in ':' (`load_abort:` is LOAD "_abort:", not a label). Found by asking the editor about every keyword.
 _FILENAME_STATEMENT_PREFIX_RE = re.compile(
@@ -6398,6 +6398,8 @@ def _check_call_prefix_args(line: str) -> None:
     t = re.sub(r'"[^"]*"', '""', line)
     for m in _CALL_WITH_PREFIX_RE.finditer(t):
         name = m.group(1)
+        if re.search(r"(?<![A-Za-z0-9_])[Cc]:\s*$", t[:m.start()]):
+            continue                                      # C:name(L:x): a machine-code call takes pointer arguments
         i = m.end()
         depth, j = 1, i
         while j < len(t) and depth:
