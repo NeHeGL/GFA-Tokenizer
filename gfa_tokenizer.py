@@ -747,6 +747,10 @@ def parse_number(text: str, pos: int) -> tuple[float | int, bool, int, int] | No
 # PFT_TEXT_TO_CODE / SFT_TEXT_TO_CODE by trying progressively shorter
 # candidate substrings starting at the scan position.
 _MAX_PFT_WORD_LEN = max((len(k) for k in PFT_TEXT_TO_CODE), default=1)
+# The editor reads EOF(1), LOC(a%), LOF(n%+1) -- no '#' -- as the same channel functions as EOF(#1) ...: same code.
+for _chan_fn in ("EOF(", "LOC(", "LOF("):
+    if _chan_fn not in SFT_TEXT_TO_CODE and _chan_fn + "#" in SFT_TEXT_TO_CODE:
+        SFT_TEXT_TO_CODE[_chan_fn] = SFT_TEXT_TO_CODE[_chan_fn + "#"]
 _MAX_SFT_WORD_LEN = max((len(k) for k in SFT_TEXT_TO_CODE), default=1)
 _WORD_RE = re.compile(r"[A-Za-z][A-Za-z0-9_$]*\$?")
 
@@ -2329,7 +2333,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     # FIX(-3.7); by inspection this affects EVERY
                     # function call whose first argument is a negative
                     # literal, not just these two).
-                    just_saw_value = (op_key not in WORD_OPERATORS) and op_key not in ("TO", "DOWNTO") and not matched.endswith(("(", "{"))
+                    just_saw_value = (op_key not in WORD_OPERATORS) and op_key not in ("TO", "DOWNTO") and not matched.endswith(("(", "{", "(#"))
                     # Same pft-223 rule as AMBIGUOUS_OP_CODES' operators
                     # (see just_saw_binary_arith_op's own docstring) --
                     # confirmed 2026-09-10 via COVFULL.LST vs a real
