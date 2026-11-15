@@ -6806,6 +6806,8 @@ def _check_statement_signature(line: str, target: str) -> None:
         if a_.endswith("()"):
             if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?\(\)", a_):
                 return                                       # C:name(), @proc() ...: a call, not a whole array
+            if a_.upper() in SFT_TEXT_TO_CODE or a_.upper() in PFT_TEXT_TO_CODE:
+                return                                       # RSRC_FREE(), APPL_INIT(): a keyword written with its ()
             if not _sa.get("S" if a_[:-2].endswith("$") else "N", {}).get(name):
                 raise GfaTokenizeError("%s takes no whole array as argument %d" % (name, i_ + 1))
             return
