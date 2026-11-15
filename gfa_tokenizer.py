@@ -2480,7 +2480,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             # 2026-09-10 via COVFULL.LST vs COVFULL9.GFA. A bare
             # GFASFT constant with no arguments at all (e.g. CRSLIN,
             # MOUSEX, no trailing '(') genuinely has produced a value.
-            just_saw_value = not matched_upper.endswith(("(", "{"))
+            just_saw_value = not matched_upper.endswith(("(", "{", "(#"))      # EOF(#-1): the minus after (# is a sign
             if matched_upper == "EVNT_MULTI(":
                 # EVNT_MULTI(mode,15 leading literal/var-ref args,addr%,
                 # timeout) -- only the very LAST argument gets the
