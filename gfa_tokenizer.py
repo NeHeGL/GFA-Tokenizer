@@ -6326,7 +6326,7 @@ def resolve_tokenize_profile(profile: str, text: str) -> str:
     raise GfaTokenizeError(f"unknown tokenize profile {profile!r} (use 36, 378, or auto)")
 
 
-_SYNTAX_SKIP_RE = re.compile(r"^\s*(?:'|!|\.|\$|REM\b|DATA\b|INLINE\b)", re.IGNORECASE)
+_SYNTAX_SKIP_RE = re.compile(r"^\s*(?:'|!|\.|\$|==>|REM\b|DATA\b|INLINE\b)", re.IGNORECASE)
 _DANGLING_WORD_RE = re.compile(r"(?:^|[^A-Za-z0-9_.$%&|!#])(?:AND|OR|XOR|MOD|DIV|EQV|IMP)\s*$", re.IGNORECASE)
 
 
