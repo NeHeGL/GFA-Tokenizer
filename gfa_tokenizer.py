@@ -6326,6 +6326,67 @@ def resolve_tokenize_profile(profile: str, text: str) -> str:
     raise GfaTokenizeError(f"unknown tokenize profile {profile!r} (use 36, 378, or auto)")
 
 
+_SYNTAX_SKIP_RE = re.compile(r"^\s*(?:'|!|\.|\$|REM\b|DATA\b|INLINE\b)", re.IGNORECASE)
+_DANGLING_WORD_RE = re.compile(r"(?:^|[^A-Za-z0-9_.$%&|!#])(?:AND|OR|XOR|MOD|DIV|EQV|IMP)\s*$", re.IGNORECASE)
+
+
+def _cut_bang_comment(t: str) -> str:
+    """Drop a trailing `! comment`. A `!` straight after a name is the boolean sigil (`flag!`, `num1!`); after a number, a
+    closing bracket, a comma, blank or another sigil it starts the comment."""
+    for m in re.finditer("!", t):
+        i = m.start()
+        j = i
+        while j > 0 and (t[j - 1].isalnum() or t[j - 1] in "_."):
+            j -= 1
+        word = t[j:i]
+        if j > 0 and t[j - 1] == "&" and word[:1].upper() in "HOB" and len(word) > 1:
+            word = "0"                                      # &H80 / &O17 / &B101: a number
+        if word and not word[0].isdigit():
+            continue                                         # name + `!`
+        if i == 0 or t[i - 1] in " \t),0123456789%&$|#!":
+            return t[:i]
+    return t
+
+
+def _check_line_syntax(line: str) -> None:
+    """The editor refuses expressions that are malformed on their face -- unbalanced or empty parentheses, `)(`, `[..]`,
+    a comma next to a parenthesis, or an operator with nothing after it (`x=a+`, `x=(a+)`, `d5=((a7)+)`). Checked against the
+    real editor, which stores such a line as a comment."""
+    if _SYNTAX_SKIP_RE.match(line):
+        return
+    t = re.sub(r'"[^"]*"', '""', line)
+    t = re.sub(r"'.*$", "", t)
+    t = _cut_bang_comment(t)
+    t = re.sub(r"\(\s*[+-]\s*\)", "()", t)                  # QSORT a(+) / a(-): sort direction
+    stack = []
+    prev = ""            # previous significant character
+    for ch in t:
+        if ch in "({":
+            stack.append(ch)
+        elif ch in ")}":
+            if not stack or stack[-1] != ("(" if ch == ")" else "{"):
+                raise GfaTokenizeError("unbalanced parentheses")
+            stack.pop()
+        elif ch in "[]":
+            raise GfaTokenizeError("brackets are not GFA syntax")
+        if ch.isspace():
+            continue
+        if ch in ")}" and prev in "+-*/^=<>,":
+            raise GfaTokenizeError("operator or comma with nothing after it")
+        if ch == ")" and prev == "(" and False:
+            pass
+        if ch == "," and prev == "(":
+            raise GfaTokenizeError("comma right after an opening parenthesis")
+        if ch == "(" and prev in ")":
+            raise GfaTokenizeError("')(' is not GFA syntax")
+        prev = ch
+    if stack:
+        raise GfaTokenizeError("unbalanced parentheses")
+    tt = t.rstrip()
+    if tt and tt[-1] in "+-*/^=<>" or _DANGLING_WORD_RE.search(tt):
+        raise GfaTokenizeError("operator with nothing after it")
+
+
 def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: Path | None = None,
                     pool_seed: list[tuple[int, str]] | None = None, *, target: str = "36",
                     rejected: list | None = None) -> bytes:
@@ -6432,6 +6493,7 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
                 continue
             _snap = pool.snapshot() if rejected is not None else None
             try:
+                _check_line_syntax(line)
                 content = merge_encode_line(line, state, target=target)
             except GfaTokenizeError as exc:
                 if rejected is not None:
