@@ -473,7 +473,7 @@ _AFTER_RANGE_WORD_RE = re.compile(r"(?:^|[^A-Za-z0-9_.$%&|!#])(?:STEP|TO|DOWNTO)
 
 _DEF_SUFFIX = {"FLT": "#", "STR": "$", "INT": "%", "BIT": "!", "BYT": "|", "WRD": "&"}
 _DEF_TYPE_BY_LETTER: dict[str, int] = {}
-_DEF_LINE_RE = re.compile(r'^\s*DEF(FLT|STR|INT|BIT|BYT|WRD)\s+"([^"]*)"', re.IGNORECASE)
+_DEF_LINE_RE = re.compile(r'^\s*DEF(FLT|STR|INT|BIT|BYT|WRD)\s+(?:"([^"]*)"|([^"].*))', re.IGNORECASE)
 
 
 _ARR_OF_SCALAR = {0: 4, 1: 5, 2: 6, 3: 7, 8: 12, 9: 13}
@@ -493,13 +493,12 @@ def _undeclared_bare_array_ref(nm, text: str, pos: int, end: int, paren_depth: i
         for table, mx in ((PFT_TEXT_TO_CODE, _MAX_PFT_WORD_LEN), (SFT_TEXT_TO_CODE, _MAX_SFT_WORD_LEN)):
             k = _try_match_keyword(text, pos, table, mx)
             if k is not None and k[1] >= nm.end():
-                if TOKENIZE_TARGET != "378" and text[pos:k[1]].endswith("(") and not _fn_signature_ok(text[pos:k[1]], text, k[1], end):
+                if text[pos:k[1]].endswith("(") and not _fn_signature_ok(text[pos:k[1]], text, k[1], end):
                     continue          # the arguments fit no form of the keyword: the editor reads an array element instead
                 return False
     if pool is not None and pool.has(_bare_arr_type(name), name):
         return True         # the name already lives in the array group: an array element
-    if pool is not None and pool.has(_bare_type(name), name):
-        return False        # already a plain variable in the pool: 'name(' is that variable followed by a group
+    # (a plain variable of that name in the pool does not matter: both real editors make `name(...)` an element of a float array)
     return True
 
 
@@ -595,7 +594,7 @@ def _apply_def_directive(line: str) -> None:
     if not m:
         return
     t = SUFFIX_TO_TYPE[_DEF_SUFFIX[m.group(1).upper()]]
-    for part in m.group(2).split(","):
+    for part in (m.group(2) if m.group(2) is not None else m.group(3)).split(","):
         part = part.strip().upper()
         mm = re.fullmatch(r"([A-Z])(?:\s*-\s*([A-Z]))?", part)
         if not mm:
@@ -768,7 +767,7 @@ def _try_match_keyword(text: str, pos: int, table: dict[str, int], max_len: int)
     limit = min(max_len, len(text) - pos)
     for length in range(limit, 0, -1):
         cand = text[pos : pos + length]
-        key = cand.upper() if cand[:1].isalpha() else cand
+        key = cand.upper() if (cand[:1].isalpha() or cand[:1] == "_") else cand
         if key not in table:
             continue
         if TOKENIZE_TARGET != "378" and ((table is PFT_TEXT_TO_CODE and key in _NEW378_PFT) or (table is SFT_TEXT_TO_CODE and key in _NEW378_SFT)):
@@ -836,6 +835,8 @@ _VRC_MEMBER_ARITH_TAIL = False
 # only when encoding/decoding against the GBE 3.78 editor (GBE-only keywords,
 # merge export, or oracle --ed378). All 378-specific branches gate on this flag.
 TOKENIZE_TARGET = "36"
+_ASG_NOSPLIT_STR = frozenset(('chain', 'chdir', 'defbit', 'defbyt', 'defflt', 'defint', 'defstr', 'defwrd', 'dir', 'dump', 'files', 'fileselect', 'kill', 'list', 'llist', 'load', 'mkdir', 'name', 'psave', 'rename', 'rmdir', 'run', 'save'))
+_PROC_DECL_LINE = False       # the line being tokenized is a PROCEDURE/FUNCTION header (VAR is a keyword only there)
 
 
 def set_tokenize_target(target: str) -> None:
@@ -1030,7 +1031,7 @@ def _enclosing_float_ctx(text: str, pos: int) -> bool:
                     # plain group, but not an argument-less call or array subscript
                     return True
                 return (name in _float_arg_funcs() and (text[pos - 1:pos] == "(" or text[:pos].rstrip()[-1:] == "(" or name in ("MAX", "MIN"))
-                        and (TOKENIZE_TARGET == "378" or _fn_signature_ok(name + "(", text, i + 1, len(text))))      # (arguments that fit no form: an array element, not a float call)
+                        and _fn_signature_ok(name + "(", text, i + 1, len(text)))      # (arguments that fit no form: an array element, not a float call)
             depth -= 1
         i -= 1
     return False
@@ -1362,6 +1363,11 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     and _enclosing_float_ctx(text, pos)):
                 # literal directly inside a plain '(' group or a float-argument function
                 # (ABS(5), MAX(y%,&H40000), NOT (32768)): float literal form (ed378 probe)
+                first_lit_op = True
+                was_binary_arith_op = True
+            elif (not is_float and not was_pending_unary_minus and text[:pos].endswith("#(")
+                    and text[newpos:newpos + 1] == ")"):
+                # a channel number written '#(1)': the parenthesised literal is a float constant (3.6TT E and 3.78 editors)
                 first_lit_op = True
                 was_binary_arith_op = True
             elif (TOKENIZE_TARGET == "378" and base in (16, 8, 2) and was_binary_arith_op
@@ -1879,7 +1885,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
         if (kw is not None and varref is not None and text[pos:kw[1]].upper() in ("MID$(", "LEFT$(", "RIGHT$(")
                 and _numeric_first_arg(_split_top_level_commas(text[kw[1]:end])[0].rstrip(") "))):
             kw = None             # a number where the string belongs: the editors read mid$(3,10) as an element of a string array
-        if varref is not None and varref[2] and TOKENIZE_TARGET != "378":
+        if varref is not None and varref[2]:
             if sft is not None and text[pos:sft[1]].endswith("(") and not _fn_signature_ok(text[pos:sft[1]], text, sft[1], end):
                 sft = None          # MID$(a$) and friends: no such form, so the editor reads a string-array element
             if kw is not None and text[pos:kw[1]].endswith("(") and not _fn_signature_ok(text[pos:kw[1]], text, kw[1], end):
@@ -1891,6 +1897,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
         if (kw is not None and varref is not None and (not just_saw_value or text[:pos].rstrip()[-1:] == "(") and varref[3] == kw[1]
                 and (text[pos:kw[1]].upper() in _STATEMENT_WORDS_AS_VARS
                      or (text[pos:kw[1]].upper() in _NEVER_OPERAND_WORDS and _rest_ends_operand(text[pos:kw[1]].upper(), text[kw[1]:end]))
+                     or (text[pos:kw[1]].upper() == "VAR" and not _PROC_DECL_LINE)
                      or (text[pos:kw[1]].upper() == "VAR" and (not re.match(r"\s*[A-Za-z_]", text[kw[1]:end])
                                                               or re.match(r"\s*(?:AND|OR|XOR|MOD|DIV|EQV|IMP)(?![A-Za-z0-9_])", text[kw[1]:end], re.IGNORECASE)))
                      or (text[pos:kw[1]].upper() in _SEPARATOR_WORDS_AS_VARS
@@ -2544,7 +2551,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 last_was_string_literal = False
                 just_saw_value = True
                 continue
-            if matched_upper == "EXEC(" and TOKENIZE_TARGET != "378" and not _fn_signature_ok("EXEC(", text, newpos, end):
+            if matched_upper == "EXEC(" and not _fn_signature_ok("EXEC(", text, newpos, end):
                 # EXEC(0): the arguments fit no form of EXEC, so the editor reads an element of an array called exec
                 _ti = _bare_arr_type("exec")
                 _ii = pool.get_or_add(_ti, text[pos:pos + 4])
@@ -3085,7 +3092,7 @@ def _v_h_data_rhs(rhs: str, pool: IdentPool) -> bytes:
 # genuinely ambiguous against a plain numeric literal there and is
 # deliberately NOT widened here.
 _LABEL_RE = re.compile(r"^([A-Za-z0-9_][A-Za-z0-9_.]*):\s*$")
-_FILE_STMT_RE = re.compile(r"^(chain|chdir|dir|dump|files(?!elect)|kill|list|llist|load|mkdir|psave|rmdir|run|save)(.*)$", re.IGNORECASE | re.DOTALL)
+_FILE_STMT_RE = re.compile(r"^(chain|chdir|dir|dump|files(?!elect)|kill|list|llist|load|mkdir|psave|rmdir|run|save|defbit|defbyt|defflt|defint|defstr|defwrd)(.*)$", re.IGNORECASE | re.DOTALL)
 # Statements that take the rest of the line as a file name / string: a line that STARTS with one of them is that statement
 # even when it ends in ':' (`load_abort:` is LOAD "_abort:", not a label). Found by asking the editor about every keyword.
 _FILENAME_STATEMENT_PREFIX_RE = re.compile(
@@ -3126,7 +3133,7 @@ def _split_trailing_comment(text: str) -> tuple[str, str | None]:
             re.search(r"[A-Za-z_][A-Za-z0-9_.]*$", text[:i]) is not None
             and re.search(r"&[HOX][0-9A-Fa-f]*$", text[:i], re.IGNORECASE) is None
             and re.search(r"(?<![A-Za-z0-9_.])(?:FALSE|TRUE)$", text[:i], re.IGNORECASE) is None   # constants take no sigil
-            and not (TOKENIZE_TARGET != "378" and _barekw_res() and _barekw_res()[2].search(text[:i]))      # ERR! / FATAL!: the keyword, then a comment
+            and not (_barekw_res() and _barekw_res()[2].search(text[:i]))      # ERR! / FATAL!: the keyword, then a comment
             and re.fullmatch(r"\s*(?:ELSE|ENDIF|DO|LOOP|REPEAT|WEND|ENDSELECT|ENDFUNC|DEFAULT|RETURN|ENDPROC)\s*", text[:i], re.IGNORECASE) is None   # a bare block keyword: ELSE!comment
         )
         if looks_like_sigil:
@@ -3214,14 +3221,35 @@ _DIR_COMMA_RE = re.compile(r"^(DIR|DUMP|FILES)(\s+)([^,\"]*(?:\"[^\"]*\"[^,\"]*)
 
 
 def _dir_comma_to_to(stripped: str) -> str:
-    """DIR/DUMP/FILES a$,b$: the editor stores the comma as TO (0x47), so it is read as the TO form."""
-    m = _DIR_COMMA_RE.match(stripped)
-    if not m or " TO " in m.group(3).upper() + " ":
+    """DIR/DUMP/FILES a$,b$: the editor stores the comma as TO (0x47), so it is read as the TO form. Only a comma outside
+    quotes and parentheses counts (`FILES RIGHT$(a$,3)` keeps its argument comma)."""
+    m = re.match(r"^(DIR|DUMP|FILES)(\s+)(.*)$", stripped, re.I)
+    if not m:
         return stripped
-    return f"{m.group(1)}{m.group(2)}{m.group(3)} TO {m.group(4).lstrip()}"
+    rest, depth, inq, cut = m.group(3), 0, False, -1
+    for k, ch in enumerate(rest):
+        if ch == '"':
+            inq = not inq
+        elif not inq:
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+            elif ch == "," and depth == 0:
+                cut = k
+                break
+    if cut < 0 or " TO " in rest[:cut].upper() + " ":
+        return stripped
+    return f"{m.group(1)}{m.group(2)}{rest[:cut]} TO {rest[cut + 1:].lstrip()}"
 
 
 def _normalize_keyword_alias(stripped: str) -> str:
+    if re.fullmatch(r"CLIPOFF", stripped.strip(), re.IGNORECASE):
+        return "CLIP OFF"                                  # both editors split `clipoff` into CLIP OFF
+    if TOKENIZE_TARGET == "378":
+        mv = re.match(r"VDI(?![A-Za-z0-9_$%&!#|.(])(?!\s*=)", stripped, re.IGNORECASE)
+        if mv:
+            return "VDISYS" + stripped[mv.end():]          # 3.78: VDI is another spelling of VDISYS
     m = _KEYWORD_ALIAS_RE.match(stripped)
     if not m:
         return stripped
@@ -3265,7 +3293,7 @@ def encode_line(
     _keep = _dir_comma_to_to(_normalize_keyword_alias(text.lstrip(" \t").rstrip("\r\n")))     # a comment keeps its trailing spaces
     body = stripped
     comment: tuple[int, str] | None = None
-    if (body.startswith("'") or body[:3].upper() == "REM" or body.startswith("$") or body.startswith(".")
+    if (body.startswith("'") or body[:3].upper() == "REM" or body.startswith("$") or body.startswith(".") or body.startswith("==>")
             or (body[:4].upper() == "DATA" and (len(body) == 4 or body[4] in " \t"))):
         body = _keep
     if not (
@@ -3273,6 +3301,7 @@ def encode_line(
         or body[:3].upper() == "REM"
         or body.startswith("$")
         or body.startswith(".")
+        or body.startswith("==>")
         or (body[:4].upper() == "DATA" and (len(body) == 4 or body[4] in " \t"))
     ):
         body, comment = _split_trailing_comment(_keep if not (body[:4].upper() == "DATA") else body)
@@ -3298,8 +3327,8 @@ def encode_line(
         if (_rest == "" and _first == _kw.lower() and _first not in ("dir", "dump", "files", "run")
                 and _first not in _USER_PROC_NAMES and not pool.has(11, _first)):
             body = _kw + ' ""'                           # a bare file-name statement carries an empty string
-        elif (_rest and not _known_var and '"' not in _rest and _rest[0] not in "$%&|!#."
-                and (not _expr_starts_string(_rest) or _has_top_level_compare(_rest))
+        elif (_rest and (not _known_var or _kw.lower().startswith("def")) and '"' not in _rest and (_rest[0] not in "$%&|!#." or _kw.lower().startswith("def"))
+                and (not _expr_starts_string(_rest) or _has_top_level_compare(_rest) or _kw.lower().startswith("def"))
                 and (_first != _kw.lower() or (_first not in _USER_PROC_NAMES and not pool.has(11, _first)))):
             body = _kw + ' "' + _rest + '"'      # (a procedure that merely STARTS with the keyword does not protect it)
     # OPEN mode,#ch,file[,len]: where a string belongs (the mode and the file name) text that is not a string expression is
@@ -3326,7 +3355,7 @@ def encode_line(
         _glued = getattr(_gb, "GLUED_KW_" + _t)
         _bl = body.strip().lower()
         for _k in sorted(_glued, key=len, reverse=True):
-            if _bl.startswith(_k) and len(_bl) > len(_k) and _bl[len(_k)].isalnum() and not (_bl[len(_k)].isdigit() and _k in ("input", "read", "next", "close", "local", "write", "put")):
+            if _bl.startswith(_k) and len(_bl) > len(_k) and (_bl[len(_k)].isalnum() or (_bl[len(_k)] == "_" and TOKENIZE_TARGET == "378" and _try_match_keyword(body.strip()[len(_k):].upper(), 0, SFT_TEXT_TO_CODE, _MAX_SFT_WORD_LEN) is not None)) and not (_bl[len(_k)].isdigit() and _k in ("input", "read", "next", "close", "local", "write", "put")):
                 _rest = body.strip()[len(_k):]
                 if "(" in _rest and _k in ("read", "input", "system") and _rest.rstrip().endswith("$)"):
                     break       # a string index does not fit READ str(i): it is a call
@@ -3358,16 +3387,32 @@ def encode_line(
     if (_m_ev and not re.search(r"(?:^|[\s,)])GOSUB\s*$", _m_ev.group(2), re.IGNORECASE)
             and _m_ev.group(3).upper() != "GOSUB" and "," not in _m_ev.group(2) and "(" not in _m_ev.group(3)):
         body = _m_ev.group(1) + " " + _m_ev.group(2) + " GOSUB " + _m_ev.group(3)
-    if TOKENIZE_TARGET == "378" and re.match(r"[A-Za-z][A-Za-z0-9_.]*[%$&|!#]?\s*=", body):
-        # 3.78 keywords that are not in 3.6 split a variable that starts with their name
-        # ('superuser!=TRUE' -> SUPER user!=TRUE), as the 3.78 editor does
+    if re.match(r"[A-Za-z][A-Za-z0-9_.]*[%$&|!#]?\s*=", body):
+        # a statement keyword splits off a variable that starts with its name ('waveb=1' -> WAVE b=1, 'superuser!=TRUE' -> SUPER user!=TRUE)
+        # when the rest is a valid argument list of that statement (keywords with a probed signature) or an expression (the rest)
         import gfa_bare_kw as _gb2
-        _new_kw = _gb2.GLUED_ASG_378 - _gb2.GLUED_ASG_36
+        _tt = "378" if TOKENIZE_TARGET == "378" else "36"
+        _asg = getattr(_gb2, "GLUED_ASG_" + _tt)
         _bl2 = body.strip().lower()
-        for _k in sorted(_new_kw, key=len, reverse=True):
-            if _bl2.startswith(_k) and len(_bl2) > len(_k) and _bl2[len(_k)].isalpha():
-                body = body.strip()[:len(_k)] + " " + body.strip()[len(_k):]
-                break
+        _sig_st = _signatures(_sigkey())["st"]
+        for _k in sorted(_asg, key=len, reverse=True):
+            if not (_bl2.startswith(_k) and len(_bl2) > len(_k)):
+                continue
+            _nc = _bl2[len(_k)]
+            _rest2 = body.strip()[len(_k):]
+            if _nc == "_":
+                # `_b`, `_x`, `_cw` ... are system variables (keywords) in 3.78 only
+                _kk = _try_match_keyword(_rest2.upper(), 0, SFT_TEXT_TO_CODE, _MAX_SFT_WORD_LEN)
+                if _tt != "378" or _kk is None or _kk[1] < 2 or _rest2[_kk[1]:_kk[1] + 1] in ("%", "&", "|", "#", "$"):
+                    continue
+            elif not _nc.isalpha():
+                continue
+            if _k in _ASG_NOSPLIT_STR and re.match(r"[A-Za-z0-9_.]*[$]\s*=", _rest2):
+                continue                                    # `loadx$="a"`: a string assignment stays an assignment for these statements
+            if _k in _sig_st and not _glued_args_fit(_k, _rest2, True):
+                continue
+            body = body.strip()[:len(_k)] + " " + _rest2
+            break
 
     if body == "":
         if comment is not None:
@@ -5500,6 +5545,16 @@ def encode_line(
                 finally:
                     _STMT_ARGS_MODE = False
                     _TRAP_STMT_LCP_378 = 0
+            elif lcp == 452 and len(_split_top_level_commas(rest.strip())) == 4 and not _expr_starts_string(_split_top_level_commas(rest.strip())[3].strip()):
+                # ATEXT x,y,z,<number>: the fourth argument is overloaded (number or string); a number carries the marker byte
+                parts = _split_top_level_commas(rest.strip())
+                out += tokenize_expr(parts[0], 0, len(parts[0]), pool)
+                for _pi, part in enumerate(parts[1:]):
+                    out.append(PFT_TEXT_TO_CODE[","])
+                    ps = part.strip()
+                    if _pi == 2:
+                        out.append(0x37)
+                    out += tokenize_expr(ps, 0, len(ps), pool, assume_not_first=True)
             elif lcp == 1484:
                 parts = _split_top_level_commas(rest.strip())
                 out += tokenize_expr(parts[0], 0, len(parts[0]), pool)
@@ -6479,6 +6534,17 @@ def _check_call_prefix_args(line: str, pool=None) -> None:
         if (((up + "(") in PFT_TEXT_TO_CODE or (up + "(") in SFT_TEXT_TO_CODE) and t[:m.start()].strip()) :
             continue
         raise GfaTokenizeError("%s(...) with a pointer prefix argument is not a declared procedure" % name)
+    # a pointer prefix is no operand of its own: `x%=L:y%`, `a%+W:b%`, `CARD{L:y%}` are refused
+    for m in re.finditer(r"(?<![A-Za-z0-9_.$%&|!#@])[LWBlwb]:\s*(?=[A-Za-z_(0-9-])", t):
+        stack = []
+        for ch in t[:m.start()]:
+            if ch in "({":
+                stack.append(ch)
+            elif ch in ")}" and stack:
+                stack.pop()
+        prev = t[:m.start()].rstrip()[-1:]
+        if (stack and stack[-1] == "{") or (not stack and (prev in ("=", "+", "-", "*", "/", "<", ">", "^") or re.match(r"\s*(?:PRINT|LPRINT|\?|WRITE)(?![A-Za-z0-9_.$%&|!#])", t, re.IGNORECASE))):
+            raise GfaTokenizeError("a pointer prefix is only valid as a call argument")
 
 
 _LOGIC_WORDS = ("AND", "OR", "XOR", "EQV", "IMP")
@@ -6672,6 +6738,28 @@ def _expr_type(expr: str) -> str:
 _ASSIGN_LHS_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_.]*)([%$&|!#]?)")
 
 
+_COND_STMT_RE = re.compile(r"^\s*(?:ELSE\s+)?(?:IF|WHILE|UNTIL)\s+(.+?)(?:\s+THEN(?![A-Za-z0-9_.$%&|!#]).*)?$", re.IGNORECASE)
+
+
+def _check_condition_type(line: str) -> None:
+    """`IF a$`, `WHILE CHAR{x%}`, `UNTIL LEFT$(a$,1)`: the condition of IF / WHILE / UNTIL must be numeric, else the editor stores
+    the line as a comment."""
+    if _SYNTAX_SKIP_RE.match(line):
+        return
+    m = _COND_STMT_RE.match(_cut_bang_comment(re.sub(r"'.*$", "", line)) if "'" in line and not re.search(r'"[^"]*\'', line) else _cut_bang_comment(line))
+    if not m:
+        return
+    cond = m.group(1).strip()
+    if not cond or cond.upper().startswith(("DO", "CASE")):
+        return
+    try:
+        if _expr_type(cond) == "S":
+            raise GfaTokenizeError("a string where the condition of IF / WHILE / UNTIL needs a number")
+    except (_TypeUnknown, GfaTokenizeError) as exc:
+        if isinstance(exc, GfaTokenizeError) and "condition" in str(exc):
+            raise
+
+
 def _check_assignment_types(line: str, has_defstr: bool) -> None:
     """The editor type-checks `name=expr`: a string target needs a string expression and a numeric target a numeric one
     (`x$=1`, `x%=a$`, `x$=a$="b"`, `x$=cosadd(213)` are stored as comments); comparisons must compare like with like.
@@ -6741,6 +6829,11 @@ def _check_assignment_types(line: str, has_defstr: bool) -> None:
 _SIGNATURES = {}
 
 
+def _sigkey() -> str:
+    """Which signature table applies: the 3.78 editor's own when that is the target (else the 3.6TT E table)."""
+    return "378" if TOKENIZE_TARGET == "378" and _signatures("378").get("fn") else "36"
+
+
 def _signatures(target: str) -> dict:
     """Per keyword and argument count, the numeric/string patterns the real editor accepts (tools/probe_signatures.py)."""
     if target not in _SIGNATURES:
@@ -6756,15 +6849,16 @@ _BAREKW_RES = {}
 
 def _barekw_res():
     """(refuse, bang) compiled patterns for the value keywords (ERR, FATAL, TIMER ...), or None."""
-    if "v" not in _BAREKW_RES:
-        names = _signatures("36").get("barekw")
+    _k = _sigkey()
+    if _k not in _BAREKW_RES:
+        names = _signatures(_sigkey()).get("barekw")
         if names:
             alt = "|".join(names)
             pre = r"(?<![A-Za-z0-9_.$%&|!#@])("
-            _BAREKW_RES["v"] = (re.compile(pre + alt + r")[%&|#]", re.IGNORECASE), re.compile(pre + alt + r")!", re.IGNORECASE), re.compile(pre + alt + r")$", re.IGNORECASE))
+            _BAREKW_RES[_k] = (re.compile(pre + alt + r")[%&|#]", re.IGNORECASE), re.compile(pre + alt + r")!", re.IGNORECASE), re.compile(pre + alt + r")$", re.IGNORECASE))
         else:
-            _BAREKW_RES["v"] = None
-    return _BAREKW_RES["v"]
+            _BAREKW_RES[_k] = None
+    return _BAREKW_RES[_k]
 
 
 _SPECIAL_ARG_WORD_RE = re.compile(
@@ -6783,7 +6877,7 @@ def _fn_signature_ok(name: str, text: str, start: int, end: int) -> bool:
     """False when the editor would NOT read `name(args)` as the keyword function: its arguments fit none of the forms the
     editor accepts (wrong count, a string where a number belongs, ...), so it falls back to an array reference of that
     name (`a%=form_alert(1,addr%)`, `a%=wind_find(1)`). True when it fits or when we cannot tell."""
-    table = _signatures("36")["fn"].get(name.upper())
+    table = _signatures(_sigkey())["fn"].get(name.upper())
     if not table:
         return True
     depth, k = 1, start
@@ -6805,7 +6899,7 @@ def _fn_signature_ok(name: str, text: str, start: int, end: int) -> bool:
     if len(args) > 6:
         return True
     pat = []
-    ok_pos = _signatures("36").get("prefix", {}).get(name.upper(), {}).get(str(len(args)), [])
+    ok_pos = _signatures(_sigkey()).get("prefix", {}).get(name.upper(), {}).get(str(len(args)), [])
     for i, a in enumerate(args):
         a = a.strip()
         if not a or a.endswith("()") or a[0] in "#*":
@@ -6823,10 +6917,10 @@ def _fn_signature_ok(name: str, text: str, start: int, end: int) -> bool:
     return allowed is not None and "".join(pat) in allowed
 
 
-def _glued_args_fit(keyword: str, rest: str) -> bool:
+def _glued_args_fit(keyword: str, rest: str, allow_compare: bool = False) -> bool:
     """Do the arguments `rest` fit one of the forms of statement `keyword` (editor-probed signatures)?"""
-    table = _signatures("36")["st"].get(keyword.upper())
-    if not table or _has_top_level_compare(rest):         # (callers$(x%)=...: an assignment to a name, not CALL ers$...)
+    table = _signatures(_sigkey())["st"].get(keyword.upper())
+    if not table or (_has_top_level_compare(rest) and not allow_compare):         # (callers$(x%)=...: an assignment to a name, not CALL ers$...)
         return False
     if rest[:1].isdigit():
         return False                                          # sound4(15,1): a procedure call, not SOUND 4(15,1)
@@ -6848,7 +6942,7 @@ def _check_statement_signature(line: str, target: str) -> None:
     `ALERT 3,"x",1,"y"`): wrong count or a string where a number belongs. Only plain comma-separated expressions of a
     fixed-shape keyword are judged; control statements, variadic ones (INPUT, READ, ...) and anything with
     TO/STEP/AS/#/; ... are left to the tokenizer."""
-    if target != "36" or _SYNTAX_SKIP_RE.match(line):
+    if target not in ("36", "378") or _SYNTAX_SKIP_RE.match(line):
         return
     masked = re.sub(r'"[^"]*"', lambda m: '"' + "x" * (len(m.group(0)) - 2) + '"', line)
     masked = re.sub(r"'.*$", "", masked)
@@ -6942,8 +7036,16 @@ def _check_line_syntax(line: str) -> None:
         prev = ch
     if stack:
         raise GfaTokenizeError("unbalanced parentheses")
-    if TOKENIZE_TARGET != "378" and _barekw_res():
+    if _barekw_res() and not re.match(r"\s*(?:LOCAL|DIM|ERASE|INC|DEC)\b", t, re.IGNORECASE):
+        # `IF err$=""`: a value keyword with a string sigil as the left operand of a comparison is refused (as an assignment
+        # target or a right-hand operand it is fine)
+        _bkn = "|".join(_signatures(_sigkey()).get("barekw", []))
+        _bs = re.search(r"(?<![A-Za-z0-9_.$%&|!#@])(?:" + _bkn + r")[$](?=\s*(?:\+\s*(?:\"[^\"]*\"|[A-Za-z_][A-Za-z0-9_.]*[$]?)\s*)*(?:<>|<=|>=|=|<|>))", t, re.IGNORECASE)
+        if _bs and not re.match(r"\s*(?:LET\s+)?" + re.escape(_bs.group(0)) + r"\s*=(?!=)", t, re.IGNORECASE):
+            raise GfaTokenizeError("%s: a keyword compared as a string" % _bs.group(0))
         _bk = _barekw_res()[0].search(t)
+        if _bk and re.match(r"\s*(?:LET\s+)?" + _bk.group(1) + r"[%&|#]\s*=(?!=)", t, re.IGNORECASE) and _bk.start() == len(re.match(r"\s*(?:LET\s+)?", t).group(0)):
+            _bk = _barekw_res()[0].search(t, _bk.end())      # `global%=1`: an assignment to the keyword, which the editor accepts
         if _bk:
             raise GfaTokenizeError("%s%s: a keyword cannot carry a variable sigil" % (_bk.group(1), t[_bk.end() - 1]))
     if re.search(r"(?:^|[~=+\-*/(,])\s*[Cc]:\s*[A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?(?![A-Za-z0-9_.%$&|!#]|\s*\()", t):
@@ -6957,19 +7059,19 @@ def _check_line_syntax(line: str) -> None:
     _hm = re.match(r"\s*([A-Za-z_][A-Za-z0-9_.]*)\(\s*#", t)
     if _hm and (_hm.group(1).upper() + " ") not in {k.upper() for k in GFALCT if k.endswith(" ")} and _hm.group(1).upper() not in {k.strip().upper() for k in GFALCT}:
         raise GfaTokenizeError("%s(#...) is not a statement" % _hm.group(1))
-    if TOKENIZE_TARGET != "378":
+    if True:
         for _kc in re.finditer(r"(?<![A-Za-z0-9_.$%&|!#@])([A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?)\(\)", t):
-            _fa = _signatures("36")["fn"].get(_kc.group(1).upper() + "(")
-            if (_fa and "0" not in _fa and _kc.group(1).upper() not in _signatures("36").get("empty", ())
+            _fa = _signatures(_sigkey())["fn"].get(_kc.group(1).upper() + "(")
+            if (_fa and "0" not in _fa and _kc.group(1).upper() not in _signatures(_sigkey()).get("empty", ())
                     and _kc.group(1).lower() not in _DECLARED_DIM_NAMES
                     and not re.search(r"(?:^|[^A-Za-z0-9_.$%&|!#])FN\s*$", t[:_kc.start()], re.IGNORECASE)):
                 raise GfaTokenizeError("%s() with no arguments" % _kc.group(1))
-    if TOKENIZE_TARGET != "378" and not re.match(r"\s*(?:MAT|ARRAY)", t, re.IGNORECASE):       # (MAT x()=y(): whole arrays are the point)
-        for _em in re.finditer(r"(?:[=+\-/^<>]|(?<![A-Za-z0-9_.$%&|!#])(?:IF|WHILE|UNTIL|AND|OR|XOR|NOT))\s*(?:\(\s*)*([A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?)\(\)", t, re.IGNORECASE):
-            if _em.group(1).upper() not in _signatures("36").get("empty", ()):      # keywords that take an empty () as a value (APPL_INIT(), FRE())
+    if not re.match(r"\s*(?:MAT|ARRAY)", t, re.IGNORECASE):       # (MAT x()=y(): whole arrays are the point)
+        for _em in re.finditer(r"(?:[=+\-/^<>]|(?<![A-Za-z0-9_.$%&|!#])(?:IF|WHILE|UNTIL|AND|OR|XOR|NOT)(?![A-Za-z0-9_.$%&|!#]))\s*(?:\(\s*)*([A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?)\(\)", t, re.IGNORECASE):
+            if _em.group(1).upper() not in _signatures(_sigkey()).get("empty", ()):      # keywords that take an empty () as a value (APPL_INIT(), FRE())
                 raise GfaTokenizeError("empty parentheses after a name that takes arguments, used as a value")
         for _em2 in re.finditer(r"([A-Za-z_][A-Za-z0-9_.]*[%$&|!#]?)\(\)\s*(?:[+\-*/^<>]|=)", t):
-            if _em2.group(1).upper() not in _signatures("36").get("empty", ()) and t[:_em2.start()].rstrip()[-1:] != "@" and not re.search(r"(?<![A-Za-z0-9_])[Cc]:\s*$", t[:_em2.start()]):
+            if _em2.group(1).upper() not in _signatures(_sigkey()).get("empty", ()) and t[:_em2.start()].rstrip()[-1:] != "@" and not re.search(r"(?<![A-Za-z0-9_])[Cc]:\s*$", t[:_em2.start()]):
                 raise GfaTokenizeError("a whole array used with an operator (name() + ...)")
     tt = t.rstrip()
     if tt and tt[-1] in "+-*/^=<>" or _DANGLING_WORD_RE.search(tt):
@@ -7087,6 +7189,7 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
                 _check_line_syntax(line)
                 _check_call_prefix_args(line, pool)
                 _check_assignment_types(line, _has_defstr)
+                _check_condition_type(line)
                 _check_statement_signature(line, target)
                 content = merge_encode_line(line, state, target=target)
             except GfaTokenizeError as exc:

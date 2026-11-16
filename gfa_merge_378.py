@@ -88,6 +88,8 @@ def merge_encode_line(
     if target is not None:
         set_tokenize_target(target)
     state.sync_ctx_declarations()
+    import gfa_tokenizer as _gt
+    _gt._PROC_DECL_LINE = re.match(r'^\s*>?\s*(?:PROCEDURE|FUNCTION)\b', line, re.IGNORECASE) is not None
     try:
         content = encode_line(
             line,
