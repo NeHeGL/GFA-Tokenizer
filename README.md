@@ -99,3 +99,9 @@ Every construct this tool supports has been confirmed against the real GFA-BASIC
 - A few identifier-pool reference sites (`PROCEDURE`/`FUNCTION` names, `@name(...)` calls, `INPUT`/`READ` variable lists) always emit the word-sized index form rather than the real editor's byte-sized form when the index is small enough — functionally correct either way, just not always byte-identical to real editor output.
 - `EVERY`/`AFTER` with `STOP`/`CONT`, and the `ON ERROR`/`ON BREAK`/`EVERY`/`AFTER` forms without the word `GOSUB`, are byte-identical to both editors. `GETSIZE(` with its four arguments is byte-identical to both editors.
 - The GFAPFT operator/keyword table lists a few display texts more than once (a third `=`, `AT(`, `ROUND(`, `MIN(`, `MAX(`, and others) where this tool's choice of which underlying opcode to emit isn't independently ground-truth-confirmed yet.
+
+## Support
+
+If you find this project useful, you can support my work on [Ko-fi](https://ko-fi.com/nehegl).
+
+[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/nehegl)
