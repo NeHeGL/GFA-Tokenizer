@@ -24,6 +24,7 @@
 - `NEXT` follows its `FOR`'s `STEP`/`DOWNTO` variant; `CASE` strings, `SELECT` on strings, `FORM INPUT`, `OPTION BASE`, `INLINE var,&Hlen`, `OUT (chan),...` and many argument-shape and number-literal rules now match the editors. In total this release brings hundreds of thousands more real lines to an exact match, with none getting worse.
 - A statement keyword written directly against an identifier is split as the editors do (`readstr` reads as `READ str`); a file's own `PROCEDURE` of that name stays a call.
 - Blank lines in the `.LST` are dropped, as the editor's loader does.
+- `TRON #ch` (trace output to a channel) is tokenized as the editors do; it used to be refused.
 
 ### GBE 3.78
 - `name.field&` outside a `VRC_COPY` record is an ordinary dotted variable (it used to be cut to `name`). `SUBPTR(` with a non-name argument reads as an array name, and `SET.*` statements take their plain argument forms.
