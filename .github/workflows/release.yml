@@ -19,7 +19,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4.2.2
+        uses: actions/checkout@v7.0.1
 
       - name: Create and push tag
         run: |
@@ -27,7 +27,7 @@ jobs:
           git push origin ${{ inputs.version }}
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.13'
 
@@ -72,7 +72,7 @@ jobs:
           $notes -join "`n" | Out-File -FilePath RELEASE_NOTES.md -Encoding utf8
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2.3.2
+        uses: softprops/action-gh-release@v3.0.5
         with:
           tag_name: ${{ inputs.version }}
           name: "GFA Tokenizer ${{ inputs.version }}"
