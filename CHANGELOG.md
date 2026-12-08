@@ -1,6 +1,6 @@
 # What's new
 
-## Unreleased
+## 1.6.0
 
 ### Accuracy
 - **Checked against what the real editors save.** 11 programs (about 12,000 lines) imported with Merge in both GFA-BASIC 3.60TT E and GBE 3.78 are structurally identical to what the editors saved. The only differences are uninitialised padding bytes and the editors' own in-memory partner-line pointers, which a listing cannot carry. The GFA Detokenizer reproduces all 22 editor-written listings exactly.
@@ -25,6 +25,7 @@
 - A statement keyword written directly against an identifier is split as the editors do (`readstr` reads as `READ str`); a file's own `PROCEDURE` of that name stays a call.
 - Blank lines in the `.LST` are dropped, as the editor's loader does.
 - `TRON #ch` (trace output to a channel) is tokenized as the editors do; it used to be refused.
+- Every statement keyword, tried with 27 argument shapes in both real editors, now tokenizes exactly as the editor does (0 differences in 1,795 lines for 3.78 and 1,385 for 3.60). Forms the editors read as another statement are read the same way: `ELSE x` is `ELSE IF x`; `LINE a$` is `LINE INPUT a$`; `NAME "s"` / `NAME a,b` are `NAME "s" AS ""` / `NAME a AS b`; `OPENW 1 "s"` is `OPEN "W",#1,"s"`; `FILESELECT x` is `FILES "ELECT" TO x`; `CALL (a%)` calls a procedure named CALL. Text arguments that are not strings are quoted (`SETTIME 1,2`, `DIR a$,b%`, `DUMP a%,b%`). A procedure name may start with a digit and drop a `#` (`ON ERROR 1`, `TRON 1.5`, `ON a GOSUB x#,y#`); `ON ERROR OFF` / `ON BREAK OFF` name a procedure OFF; `ON ERROR 1,2` / `ON MENU 1,2` are `ON var GOSUB 1,2`; `ON MENU GOSUB` / `ON MENU BUTTON -1` without a procedure name are the `ON MENU t` timer form.
 
 ### GBE 3.78
 - `name.field&` outside a `VRC_COPY` record is an ordinary dotted variable (it used to be cut to `name`). `SUBPTR(` with a non-name argument reads as an array name, and `SET.*` statements take their plain argument forms.

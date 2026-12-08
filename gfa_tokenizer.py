@@ -936,6 +936,7 @@ _TRAP_STMT_LCP_378 = 0    # 960 VOID vs 964 ~ trap-arg -1 encoding differs
 _ON_MENU_ARGS_378 = False  # ON MENU IBOX/OBOX arg list (idx 0 / 0x21 float prefix)
 _ON_MENU_EXPR_378 = False  # ON MENU args include float # expressions
 _PERSIST_FORCE_FLOAT = False  # seed_force_float_literal for whole expression
+_FLOAT_LIT_RADIX_OP = 0       # next float literal keeps the radix it was typed in (set by the OPENW ch "file" rewrite)
 _DECL_PARAMS_MODE = False  # tokenizing a PROCEDURE/FUNCTION parameter list
 _PRINT_STMT = False         # PRINT/LPRINT item list: TAB( SPC( AT( are print modifiers only here (elsewhere they are plain array names)
 _RADIX_LIT_RE = re.compile(r"^\s*&[HhOoXx][0-9A-Fa-f]+\s*$")
@@ -1494,11 +1495,13 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # Measured on the editor's own Merge output (T02-T09) and 1,370 saved files: ~2,997 of 3,000 'e8' cases are 0x80.
                 _neg_int = (was_pending_unary_minus and not is_float and len(out) >= 4
                             and 0xE0 <= out[-4] <= 0xE9 and 0x0A <= out[-2] <= 0x1F)
+                global _FLOAT_LIT_RADIX_OP
                 if (base_off + len(out)) % 2 == 1:
-                    out.append(223)
+                    out.append(_FLOAT_LIT_RADIX_OP or 223)       # 216 octal / 218 binary / 220 hex / 223 decimal
                 else:
                     out.append(221)
                     out.append(0x80 if _neg_int else 0x00)
+                _FLOAT_LIT_RADIX_OP = 0
                 out += float_bytes
             elif was_first_token and not was_array_open:
                 # The very first token of this tokenize_expr call, but
@@ -3248,6 +3251,99 @@ def _dir_comma_to_to(stripped: str) -> str:
     return f"{m.group(1)}{m.group(2)}{rest[:cut]} TO {rest[cut + 1:].lstrip()}"
 
 
+# A procedure name where the editors expect one (GOSUB targets, TRON, ON ERROR/BREAK/MENU ... GOSUB): letters, digits,
+# `_` and `.`, digits first allowed (`ON ERROR GOSUB 1` names a procedure "1"), an optional `#` that is not kept.
+_PROC_NAME = r"([A-Za-z0-9_.]+)#?"
+
+
+def _emit_proc_ref(out: bytearray, pool: "IdentPool", name: str) -> None:
+    idx = pool.get_or_add(11, name)
+    if idx < 256:
+        out.append(224 + 11)
+        out.append(idx)
+    else:
+        out.append(240 + 11)
+        push16(out, idx)
+
+
+def _quote_unless_string(arg: str) -> str:
+    """Where a statement wants text, both editors store an argument that is not a string expression as literal text."""
+    a = arg.strip()
+    if not a or '"' in a:
+        return a
+    try:
+        if _expr_type(a) == "S":
+            return a
+    except (_TypeUnknown, GfaTokenizeError):
+        pass
+    return '"' + a + '"'
+
+
+def _editor_rewrites(body: str) -> str:
+    """Statement forms both editors (3.60TT E and 3.78) read as a different statement, found by running every
+    statement keyword with many argument shapes through the real editors (tools.gen_probe) and reading back the
+    editor's own text. `body` has its comment already split off."""
+    s = body.strip()
+    m = re.match(r"^ELSE\s+(?!IF(?![A-Za-z0-9_.$%&|!#(]))([^!'\s].*)$", s, re.I)
+    if m:
+        return "ELSE IF " + m.group(1)                       # ELSE x  ->  ELSE IF x
+    m = re.match(r"^LINE\s+(?!INPUT\b)(#.*|[A-Za-z_][A-Za-z0-9_.]*\$(?:\(.*)?(?:,.*)?)$", s, re.I)
+    if m and (not m.group(1).startswith("#") or "," in m.group(1)):
+        return "LINE INPUT " + m.group(1)                    # LINE a$ / LINE #1,a$  ->  LINE INPUT ...
+    m = re.match(r"^(NAME|RENAME)\s+(.+)$", s, re.I)
+    if m:
+        rest = m.group(2)
+        args = _split_top_level_commas(rest)
+        am = re.match(r'^(.*?)\s+AS\s+(.*)$', rest, re.I) if len(args) == 1 else None
+        if am:
+            return f"{m.group(1)} {am.group(1).strip()} AS {_quote_unless_string(am.group(2))}"
+        if len(args) == 1:
+            return f'{m.group(1)} {args[0].strip()} AS ""'   # NAME "s"  ->  NAME "s" AS ""
+        cut = rest.index(args[0]) + len(args[0])
+        return f"{m.group(1)} {args[0].strip()} AS {_quote_unless_string(rest[cut + 1:])}"   # NAME a,b -> NAME a AS b
+    m = re.match(r"^SETTIME\s+(.+)$", s, re.I)
+    if m:
+        args = _split_top_level_commas(m.group(1))
+        if len(args) == 2:
+            return "SETTIME " + ",".join(_quote_unless_string(a) for a in args)
+    m = re.match(r"^FILESELECT\s+(.+)$", s, re.I)
+    if m and len(_split_top_level_commas(m.group(1))) == 1:
+        return 'FILES "ELECT" TO ' + _quote_unless_string(m.group(1))   # FILESELECT x  ->  FILES "ELECT" TO x
+    m = re.match(r"^(DIR|DUMP|FILES)\s+(.+?)\s+TO\s+(.+)$", s, re.I)
+    if m:
+        return f"{m.group(1)} {_quote_unless_string(m.group(2))} TO {_quote_unless_string(m.group(3))}"
+    m = re.match(r"^OPENW\s+#?\s*([^\s,\"]+)(\s*,\s*|\s+)(.+)$", s, re.I)
+    if m:
+        ch, sep, rest = m.group(1), m.group(2), m.group(3).strip()
+        args = _split_top_level_commas(rest)
+        try:
+            is_str = _expr_type(args[0].strip()) == "S"
+        except (_TypeUnknown, GfaTokenizeError):
+            is_str = '"' in args[0]
+        if is_str:
+            # OPENW 1 "s"  ->  OPEN "W",#1,"s". With a blank (not a comma) before the file name the editors store a
+            # literal channel number as a float that keeps the radix it was typed in (&H/&B/$ hex, % binary, &O octal).
+            lm = re.fullmatch(r"(-?)(?:&O([0-7]+)|(?:&H|&|\$)([0-9A-Fa-f]+)|%([01]+)|(\d+))", ch, re.I)
+            if lm and not sep.strip():
+                global _FLOAT_LIT_RADIX_OP
+                if lm.group(2):
+                    v, _FLOAT_LIT_RADIX_OP = int(lm.group(2), 8), 216
+                elif lm.group(3):
+                    v, _FLOAT_LIT_RADIX_OP = int(lm.group(3), 16), 220     # &B101 is hex B101, as everywhere in GFA
+                elif lm.group(4):
+                    v, _FLOAT_LIT_RADIX_OP = int(lm.group(4), 2), 218
+                else:
+                    v = int(lm.group(5))
+                if lm.group(1):
+                    _FLOAT_LIT_RADIX_OP = 0
+                ch = f"{lm.group(1)}{v}.0"
+            return f'OPEN "W",#{ch},{rest}'
+    m = re.match(r"^CALL\s+\((.*)\)$", s, re.I)
+    if m and "(" not in m.group(1) and ")" not in m.group(1):
+        return "call(" + m.group(1) + ")"                    # CALL (a%) is a call of a procedure named CALL
+    return body
+
+
 def _normalize_keyword_alias(stripped: str) -> str:
     md = re.match(r"^dou(?=[A-Za-z0-9_.(])(.*)$", stripped, re.IGNORECASE)
     if md:
@@ -3318,6 +3414,9 @@ def encode_line(
     ):
         body, comment = _split_trailing_comment(_keep if not (body[:4].upper() == "DATA") else body)
         body = body.rstrip()
+        global _FLOAT_LIT_RADIX_OP
+        _FLOAT_LIT_RADIX_OP = 0
+        body = _editor_rewrites(body)
 
     global _LINE_OUT, _CASE_MODE, _BRACE_FIRST, _STMT_ARGS_MODE, _EXEC_ARG_MODE, _MID_SUBSTR_ASSIGN
     global _VRC_MEMBER_ARITH_TAIL, _ASSIGN_RHS_378, _ON_MENU_ARGS_378, _ON_MENU_EXPR_378
@@ -3388,10 +3487,10 @@ def encode_line(
                 body = body.strip()[:len(_k)] + " " + _rest
                 break
     body = _implicit_channel(body)
-    # Both editors read 'ON ERROR name' / 'ON BREAK name' (a bare handler name, not a number or a
-    # keyword) as 'ON ERROR GOSUB name'; 'ON ERROR CONT' therefore means a handler called CONT.
-    _m_on = re.match(r"(ON\s+(?:ERROR|BREAK))\s+([A-Za-z_][A-Za-z0-9_.]*)\s*$", body.strip(), re.IGNORECASE)
-    if _m_on and _m_on.group(2).upper() not in ("GOSUB", "OFF") and not (
+    # Both editors read 'ON ERROR name' / 'ON BREAK name' as 'ON ERROR GOSUB name', a number included
+    # ('ON ERROR 1': a procedure named 1); 'ON ERROR CONT' and 'ON ERROR OFF' / 'ON BREAK OFF' name procedures too.
+    _m_on = re.match(r"(ON\s+(?:ERROR|BREAK))\s+" + _PROC_NAME + r"\s*$", body.strip(), re.IGNORECASE)
+    if _m_on and _m_on.group(2).upper() != "GOSUB" and not (
             _m_on.group(1).upper().endswith("BREAK") and _m_on.group(2).upper() == "CONT"):
         body = _m_on.group(1) + " GOSUB " + _m_on.group(2)
     # Likewise 'EVERY n name' / 'AFTER n name' (no GOSUB) is read as 'EVERY n GOSUB name'.
@@ -3968,7 +4067,7 @@ def encode_line(
 
     # TRON name: the operand is always a PROCEDURE name (real editor: `TRON bidon` with no such procedure still
     # adds a procedure-group entry; `TRON x%` / `TRON a(1)` are refused and stored as a comment).
-    m = re.match(r"^TRON\s+([A-Za-z_][A-Za-z0-9_.]*)\s*$", body, re.IGNORECASE)
+    m = re.match(r"^TRON\s+" + _PROC_NAME + r"\s*$", body, re.IGNORECASE)
     if m:
         push16(out, 580)
         out.append(224 + 11)
@@ -3976,7 +4075,7 @@ def encode_line(
         _append_comment(out, comment)
         return bytes(out)
 
-    m = re.match(r"^ON\s+MENU\s+MESSAGE\s+GOSUB\s+([A-Za-z_][A-Za-z0-9_.]*)\s*$", body, re.IGNORECASE)
+    m = re.match(r"^ON\s+MENU\s+MESSAGE\s+GOSUB\s+" + _PROC_NAME + r"\s*$", body, re.IGNORECASE)
     if m:
         idx = pool.get_or_add(11, m.group(1))
         push16(out, 536)
@@ -3985,7 +4084,7 @@ def encode_line(
         _append_comment(out, comment)
         return bytes(out)
 
-    m = re.match(r"^ON\s+MENU\s+KEY\s+GOSUB\s+([A-Za-z_][A-Za-z0-9_.]*)\s*$", body, re.IGNORECASE)
+    m = re.match(r"^ON\s+MENU\s+KEY\s+GOSUB\s+" + _PROC_NAME + r"\s*$", body, re.IGNORECASE)
     if m:
         idx = pool.get_or_add(11, m.group(1))
         push16(out, 540)
@@ -4122,12 +4221,42 @@ def encode_line(
     # "GOSUB " already, so the body is just the target. This is the
     # one variant with direct real-file confirmation -- see the long
     # comment above this block.
-    m = re.match(r"^ON\s+MENU\s+GOSUB\s+([A-Za-z_][A-Za-z0-9_.]*)\s*$", body, re.IGNORECASE)
+    m = re.match(r"^ON\s+MENU\s+GOSUB\s+" + _PROC_NAME + r"\s*$", body, re.IGNORECASE)
     if m:
         idx = pool.get_or_add(11, m.group(1))
         push16(out, 532)
         out.append(224 + 11)
         out.append(idx & 0xFF)
+        _append_comment(out, comment)
+        return bytes(out)
+
+    # ON ERROR 1,2 / ON BREAK GOSUB a,b / ON MENU x#,y#: with a LIST of names both editors read the word as a float
+    # variable and the line as the computed ON var GOSUB list (`ON error GOSUB 1,2`).
+    m = re.match(r"^ON\s+(ERROR|BREAK|MENU)\s+(?:GOSUB\s+)?(" + _PROC_NAME + r"(?:\s*,\s*" + _PROC_NAME + r")+)\s*$",
+                 body, re.IGNORECASE)
+    if m:
+        push16(out, 504)
+        vi = pool.get_or_add(0, m.group(1).lower())
+        if vi < 256:
+            out += bytes([224, vi])
+        else:
+            out.append(240)
+            push16(out, vi)
+        out.append(PFT_TEXT_TO_CODE["GOSUB"])
+        for i, t in enumerate(_split_top_level_commas(m.group(2))):
+            if i:
+                out.append(PFT_TEXT_TO_CODE[","])
+            _emit_proc_ref(out, pool, t.strip().rstrip("#"))
+        _append_comment(out, comment)
+        return bytes(out)
+
+    # ON MENU GOSUB / ON MENU BUTTON -1 with no usable procedure name: both editors fall back to `ON MENU t` (the timer
+    # form), reading the word as a float variable (`ON MENU gosub-1`).
+    m = re.match(r"^ON\s+MENU\s+(GOSUB|BUTTON)(?![A-Za-z0-9_.$%&|!#(])(.*)$", body, re.IGNORECASE)
+    if m:
+        push16(out, 552)
+        e = m.group(1).lower() + m.group(2).strip()
+        out += tokenize_expr(e, 0, len(e), pool)
         _append_comment(out, comment)
         return bytes(out)
 
@@ -5496,6 +5625,8 @@ def encode_line(
                         if i > 0:
                             out.append(PFT_TEXT_TO_CODE[","])
                         t = t.strip()
+                        if t.endswith("#"):
+                            t = t[:-1]
                         _ti = pool.get_or_add(11, t)
                         # every target is its own label/procedure-pool reference (INSTALLR.GFA: indexes 0x21..0x25 in turn)
                         if _ti < 256:
