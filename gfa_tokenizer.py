@@ -2730,8 +2730,13 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                     if not _EXEC_LAST_ARG_378:
                         out.append(0x21)
                 else:
-                    out.append(224 + type_)
-                    out.append(0x00)
+                    # the editor stores the variable's real pool index (156 corpus EXEC lines; never a fixed 0)
+                    if idx < 256:
+                        out.append(224 + type_)
+                        out.append(idx)
+                    else:
+                        out.append(240 + type_)
+                        push16(out, idx)
                     if not _EXEC_LAST_ARG_378:
                         out.append(0x21)
                 pos = newpos
@@ -3244,6 +3249,13 @@ def _dir_comma_to_to(stripped: str) -> str:
 
 
 def _normalize_keyword_alias(stripped: str) -> str:
+    md = re.match(r"^dou(?=[A-Za-z0-9_.(])(.*)$", stripped, re.IGNORECASE)
+    if md:
+        return "DO UNTIL " + md.group(1)                      # both editors read `double` as DO UNTIL ble (DO U<rest>)
+    mc = re.match(r"^([A-Za-z_][A-Za-z0-9_.]*[%&|#]?)\s*([-+*/])=(?!=)\s*(.+)$", stripped)
+    if mc and not re.match(r"[A-Za-z_][A-Za-z0-9_.]*[%&|#]?\(", stripped):
+        # `a%+=1` is the statement ADD a%,1 (likewise -= *= /=); not for string / boolean variables or array elements
+        return {"+": "ADD ", "-": "SUB ", "*": "MUL ", "/": "DIV "}[mc.group(2)] + mc.group(1) + "," + mc.group(3)
     if re.fullmatch(r"CLIPOFF", stripped.strip(), re.IGNORECASE):
         return "CLIP OFF"                                  # both editors split `clipoff` into CLIP OFF
     if TOKENIZE_TARGET == "378":
@@ -5686,6 +5698,9 @@ def encode_line(
             m = re.match(r"^([A-Za-z0-9_][A-Za-z0-9_.$]*)\s*(\((.*)\))\s*$", body[: close + 1])
     if m:
         name = m.group(1)
+        # both editors refuse a bare `name$(...)` statement (DATE$("x"), MID$(a$,1,2), foo$(1)) unless a FUNCTION name$ is defined
+        if name.endswith("$") and name[:-1].lower() not in _USER_PROC_NAMES:
+            raise GfaTokenizeError(f"unrecognized statement: {body!r}")
         ptype = 15 if name.endswith("$") else 11
         # resolve_var appends GFAVST[15] ("$") after the pool name
         # automatically -- storing it with the sigil already attached
@@ -6545,6 +6560,17 @@ def _check_call_prefix_args(line: str, pool=None) -> None:
         prev = t[:m.start()].rstrip()[-1:]
         if (stack and stack[-1] == "{") or (not stack and (prev in ("=", "+", "-", "*", "/", "<", ">", "^") or re.match(r"\s*(?:PRINT|LPRINT|\?|WRITE)(?![A-Za-z0-9_.$%&|!#])", t, re.IGNORECASE))):
             raise GfaTokenizeError("a pointer prefix is only valid as a call argument")
+    # `@p("x",err$)`: a value keyword with a string sigil as a later argument of a procedure call is refused
+    _bkn = "|".join(_signatures(_sigkey()).get("barekw", []))
+    if _bkn:
+        for m in re.finditer(r"(?<![A-Za-z0-9_.$%&|!#])@[A-Za-z_][A-Za-z0-9_.]*\(", t):
+            depth, j = 1, m.end()
+            while j < len(t) and depth:
+                depth += (t[j] == "(") - (t[j] == ")")
+                j += 1
+            for arg in _split_top_level_commas(t[m.end():j - 1])[1:]:
+                if re.match(r"\s*(?:" + _bkn + r")[$]", arg, re.IGNORECASE):
+                    raise GfaTokenizeError("a value keyword with a string sigil as a call argument")
 
 
 _LOGIC_WORDS = ("AND", "OR", "XOR", "EQV", "IMP")
@@ -7036,6 +7062,16 @@ def _check_line_syntax(line: str) -> None:
         prev = ch
     if stack:
         raise GfaTokenizeError("unbalanced parentheses")
+    if re.match(r"\s*(?:ELSE\s+)?IF\s", t, re.IGNORECASE) and re.search(r"(?<![A-Za-z0-9_.$%&|!#])THEN(?![A-Za-z0-9_.$%&|!#])\s*\S", t, re.IGNORECASE):
+        raise GfaTokenizeError("IF ... THEN takes no statement after THEN")
+    _dp = 0
+    for _ci, _cc in enumerate(t):
+        if _cc in "({":
+            _dp += 1
+        elif _cc in ")}":
+            _dp -= 1
+        elif _dp > 0 and _cc in "+-*/" and t[_ci + 1:_ci + 2] == "=" and t[_ci + 2:_ci + 3] != "=":
+            raise GfaTokenizeError("a compound assignment inside parentheses")
     if _barekw_res() and not re.match(r"\s*(?:LOCAL|DIM|ERASE|INC|DEC)\b", t, re.IGNORECASE):
         # `IF err$=""`: a value keyword with a string sigil as the left operand of a comparison is refused (as an assignment
         # target or a right-hand operand it is fine)
@@ -7074,7 +7110,15 @@ def _check_line_syntax(line: str) -> None:
             if _em2.group(1).upper() not in _signatures(_sigkey()).get("empty", ()) and t[:_em2.start()].rstrip()[-1:] != "@" and not re.search(r"(?<![A-Za-z0-9_])[Cc]:\s*$", t[:_em2.start()]):
                 raise GfaTokenizeError("a whole array used with an operator (name() + ...)")
     tt = t.rstrip()
-    if tt and tt[-1] in "+-*/^=<>" or _DANGLING_WORD_RE.search(tt):
+    _dw = _DANGLING_WORD_RE.search(tt)
+    if _dw:
+        # a trailing AND/OR/MOD/DIV... is a dangling operator only after an operand (`a=b div`); after an operator, `=`, `(` or `,`
+        # the editors read the word as a variable name (`a=1+div`, `fact=1-(z+z.offs)/div`: LANDSKAP.GFA)
+        _wl = len(re.search(r"[A-Za-z]+\s*$", tt).group(0).rstrip())
+        _before = tt[:len(tt.rstrip()) - _wl].rstrip()
+        if _before and not (_before[-1].isalnum() or _before[-1] in ')}"_.$%&|!#'):
+            _dw = None
+    if tt and tt[-1] in "+-*/^=<>" or _dw:
         raise GfaTokenizeError("operator with nothing after it")
 
 
