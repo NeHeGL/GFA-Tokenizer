@@ -4910,6 +4910,8 @@ def encode_line(
             lcp = 412      # bare RESERVE
         if lcp == 1472 and rest.lstrip().startswith("#"):
             lcp = 1476     # INPUT #ch,...
+        if lcp == 572 and rest.lstrip().startswith("#"):
+            lcp = 576      # TRON #ch: trace output to a channel
         if lcp == 572 and rest.strip():
             raise GfaTokenizeError("TRON takes a bare procedure name")
         if False:
