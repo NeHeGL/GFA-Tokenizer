@@ -1,27 +1,33 @@
-# PyInstaller output
-build/
-dist/
-
-# Python cache
-__pycache__/
-*.py[cod]
-*.pyo
-
-# Virtual environments
-venv/
-.venv/
-env/
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Detailed investigation/session log -- keeps full history for
-# continuity across sessions, but isn't meant for the public README
-DEVLOG.md
-
-# Local-only working material (editor-emulation oracle, test scaffolding, reverse-engineering notes and
-# decompilations). Not part of the shipped tool; stays on disk but is not published.
-tools/
-docs/
-manual_tests/
+# Ignore everything by default. Only the files listed below (what the build and release need) are published.
+# To publish a new file, add it here on purpose.
+*
+!.gitignore
+!CHANGELOG.md
+!GFA Tokenizer.spec
+!LICENSE
+!README.md
+!app_image.jpg
+!build.bat
+!gfa_378_tables.py
+!gfa_align.py
+!gfa_bare_kw.py
+!gfa_dialect_data.json
+!gfa_editor_context.py
+!gfa_float378.py
+!gfa_lst_lint.py
+!gfa_merge_378.py
+!gfa_script_vm.py
+!gfa_signatures_36.json
+!gfa_signatures_378.json
+!gfa_token_tables.json
+!gfa_tokenizer.py
+!icon.ico
+!icon.png
+!install.bat
+!make_icon.py
+!requirements.txt
+!start_app.bat
+!.github/
+!.github/FUNDING.yml
+!.github/workflows/
+!.github/workflows/release.yml

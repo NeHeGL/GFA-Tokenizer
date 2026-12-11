@@ -1520,7 +1520,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # statement's own argument list (e.g. 'ARECT 10,...',
                 # 'ALINE 10,...', 'CURVE 10,...', 'POLYLINE 2,x(),y()')
                 # -- CONFIRMED via a real Hatari compile (the companion
-                # GFA Decompiler project's test_files/TESTING/
+                # GFA Decompiler project's test file
                 # DIMPROBF.GFA) across seven independent occurrences
                 # (ARECT/ALINE/ACHAR/CURVE/POLYLINE/POLYFILL/POLYMARK,
                 # all with the SAME 10 or 2 leading literal) that this
@@ -2701,7 +2701,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # never a variable, it's a label (a separate namespace
                 # with no sigil of its own). Confirmed against a real
                 # GFA-BASIC editor round-trip (FOO_TEST.LST/.GFA in the
-                # companion GFA Decompiler project's test_files/TESTING
+                # companion GFA Decompiler project's test
                 # folder): a plain 'GOTO foo' must stay 'foo', not
                 # silently become 'foo#' the way the default-Float path
                 # renders it. Only fires when the caller has told us
@@ -3004,7 +3004,7 @@ def _try_bare_int_literal_array_value(rhs: str, *, simple_index: bool = False, p
     one-byte-longer 201+200-filler shape instead.
 
     CONFIRMED via a real Hatari compile (the companion GFA Decompiler
-    project's test_files/TESTING/DIMPROBF.GFA, an editor-resave of a
+    project's test file DIMPROBF.GFA, an editor-resave of a
     file this project's own tokenizer had produced): 'arr%(0)=5',
     'arr2%(1,1)=9', 'px%(0)=50', 'py%(0)=50', 'px%(1)=150', and
     'py%(1)=150' all independently confirm the same shorter [200][4-byte
@@ -3041,7 +3041,7 @@ def _try_bare_int_literal_array_value(rhs: str, *, simple_index: bool = False, p
 
 def _append_v_h_data_end(out: bytearray, comment: tuple[int, str] | None) -> None:
     """V~H=/_DATA='s own end-of-line sentinel+pad. CONFIRMED via real
-    ground truth (test_files/TESTING/VTILDE.PRG's 'V~H=-1' and
+    ground truth (the test program VTILDE.PRG's 'V~H=-1' and
     VTILDE2.PRG's 'V~H=100'/'V~H=0', all three independently) to use a
     plain ZERO pad byte after the sentinel, not the repeated-sentinel pad
     _append_comment's own no-comment branch uses for ordinary statements
@@ -3074,7 +3074,7 @@ def _v_h_data_rhs(rhs: str, pool: IdentPool) -> bytes:
     literal token at all.
 
     CONFIRMED via a real Hatari compile (the companion GFA Decompiler
-    project's test_files/TESTING/VTILDE2.PRG, 'V~H=100'/'V~H=0') plus the
+    project's test file VTILDE2.PRG, 'V~H=100'/'V~H=0') plus the
     original VTILDE.PRG's own 'V~H=-1': all three encode as plain
     [pft 201][0x00 filler][4-byte two's-complement value] -- zero filler,
     not 200, and handling the sign directly in the 32-bit value rather
@@ -3951,7 +3951,7 @@ def encode_line(
     # STOP, EVERY CONT" / "AFTER, AFTER STOP, AFTER CONT"). Both STOP
     # forms are directly confirmed 2026-09-11 via two independent real-
     # world archive programs' own compiled binaries: EVERY STOP ->
-    # '05ac 98 46' (test_files/GFA_CODE/Unknown/FLEXFILE/FLEXFILE.GFA,
+    # '05ac 98 46' (the real program FLEXFILE.GFA,
     # lcp 1452) and AFTER STOP -> '05b8 98 46' (the SAME file, lcp
     # 1464) -- landing EXACTLY on the +12-from-base/+4-between-forms
     # slot spacing this comment predicts. The trailing byte (0x98) is
@@ -5068,7 +5068,7 @@ def encode_line(
             # pointer-argument form ('BITBLT addr%', an INLINE-style MFDB
             # struct address) which uses a genuinely different lcp,
             # 1604. CONFIRMED via a real Hatari compile (the companion
-            # GFA Decompiler project's test_files/TESTING/DIMPROBF.GFA,
+            # GFA Decompiler project's test file DIMPROBF.GFA,
             # an editor-resave of a file this project's own tokenizer
             # had produced): 'BITBLT addr%' -> '[lcp 1604][addr%][46]',
             # NOT lcp 1596 the way this project always emitted regardless
@@ -5185,7 +5185,7 @@ def encode_line(
                 # the plain fallthrough every other _SIMPLE_KEYWORDS
                 # statement uses. Confirmed real bug fixed here, not
                 # guessed: a real GFA-BASIC editor round-trip
-                # (test_files/TESTING/FOO_TEST.LST/.GFA in the companion
+                # (the test files FOO_TEST.LST/.GFA in the companion
                 # GFA Decompiler project) showed 'GOTO foo' must stay
                 # 'foo', while this project's own tokenizer/detokenizer
                 # pair had been silently rendering it 'foo#' (the
