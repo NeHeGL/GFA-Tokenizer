@@ -167,7 +167,7 @@ del PFT_TEXT_TO_CODE["KEY"]
 # the exact same "listed twice, 8 slots apart" shape in GFAPFT (12-19
 # numeric, 20-27 string) -- included here by structural symmetry with
 # the confirmed '+' pair, not yet independently Level-4 confirmed the
-# way '+' itself now is (see the companion GFA Decompiler project's
+# way '+' itself now is (see a separate, unpublished project's
 # test.md for the verification-level convention). If a future compile
 # ever shows a string comparison behaving differently, re-check this
 # table first.
@@ -201,8 +201,8 @@ WORD_OPERATORS = {"AND", "OR", "XOR", "IMP", "EQV", "MOD", "DIV", "NOT"}
 # GFAPFT builtins whose argument is coerced to REAL (pft 223, same as a
 # literal right after a binary/comparison operator) regardless of the
 # literal's own source-text shape -- confirmed 2026-09-10 via
-# COVFULL.LST vs a real editor's own COVFULL9.GFA (the companion GFA
-# Decompiler project's coverage-test corpus). Deliberately NOT a
+# COVFULL.LST vs a real editor's own COVFULL9.GFA (a separate,
+# unpublished project's coverage-test corpus). Deliberately NOT a
 # blanket "every function argument" rule: FACT(/STR$(/CHR$(/SPACE$(/
 # HEX$(/OCT$(/BIN$(/DIR$(/INPUT$(/ERR$(/CVI(/CVL( are all confirmed
 # NOT wanting this (plain-integer argument instead) from the same
@@ -273,7 +273,7 @@ PFT_CODE_OVERRIDE: dict[str, int] = {
 #     simple opcode swap, and only 2 examples (both integer -1) are
 #     confirmed -- not enough to know if non-literal operands or
 #     non-int values behave the same way. Flagging clearly rather than
-#     guessing further; see the companion GFA Decompiler project's
+#     guessing further; see a separate, unpublished project's
 #     memory (project_gfa_pft_duplicate_codes) for the investigation.
 #   ')' at 32, 51 -- '(' at 35, 157 -- ',' at 33, 156 (plain punctuation!)
 #   '=' at 19, 27, 69 (a third '=' beyond the numeric/string comparison
@@ -1174,8 +1174,8 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
     # (200/201) this project had always used for every bare literal
     # until now.
     #
-    # Comparison operators confirmed 2026-09-10 via the companion GFA
-    # Decompiler project's COVFULL.LST coverage test: 'IF a%=1's '1' is
+    # Comparison operators confirmed 2026-09-10 via a separate,
+    # unpublished project's COVFULL.LST coverage test: 'IF a%=1's '1' is
     # 'df 80 00 00 00 00 00 03 ff' (identical shape) in a real editor's
     # own Merge-then-Save of the file, but this tokenizer produced
     # 'c8 00 00 00 01' (plain 32-bit integer, pft 200) instead -- a real
@@ -1520,7 +1520,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # statement's own argument list (e.g. 'ARECT 10,...',
                 # 'ALINE 10,...', 'CURVE 10,...', 'POLYLINE 2,x(),y()')
                 # -- CONFIRMED via a real Hatari compile (the companion
-                # GFA Decompiler project's test file
+                # a separate, unpublished project's test file
                 # DIMPROBF.GFA) across seven independent occurrences
                 # (ARECT/ALINE/ACHAR/CURVE/POLYLINE/POLYFILL/POLYMARK,
                 # all with the SAME 10 or 2 leading literal) that this
@@ -2701,7 +2701,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
                 # never a variable, it's a label (a separate namespace
                 # with no sigil of its own). Confirmed against a real
                 # GFA-BASIC editor round-trip (FOO_TEST.LST/.GFA in the
-                # companion GFA Decompiler project's test
+                # a separate, unpublished project's test
                 # folder): a plain 'GOTO foo' must stay 'foo', not
                 # silently become 'foo#' the way the default-Float path
                 # renders it. Only fires when the caller has told us
@@ -2765,7 +2765,7 @@ def tokenize_expr(text: str, pos: int, end: int, pool: IdentPool, array_open: bo
             # falling back to the word-sized form (240-255, this
             # function's previous unconditional choice) only once it
             # doesn't -- confirmed against a Hatari-compiled test
-            # program in the companion GFA Decompiler project, whose
+            # program in a separate, unpublished project, whose
             # 'a$(2)'/'b$(1,1)' references both used the byte form.
             # Always emitting the word form still decodes fine through
             # this project's own detokenizer, but isn't what the real
@@ -2822,7 +2822,7 @@ LET_ASSIGN_LCP = {0: 256, 1: 260, 2: 264, 3: 268, 8: 272, 9: 276}
 # are then just ordinary tokens in the generic stream that follows,
 # using GFAPFT's dedicated combined ")=" token. Confirmed directly
 # against a real compiled program's own bytes (a ground-truth .gfa from
-# the companion GFA Decompiler project's test archive): 'p%(0)=0'
+# a separate, unpublished project's test archive): 'p%(0)=0'
 # encodes as lcp=336 / pop16(name) / <index expr> / pft ")=" (57) /
 # <rhs expr>, with no extra header bytes beyond the name index.
 ARRAY_ASSIGN_LCP = {4: 328, 5: 332, 6: 336, 7: 340, 12: 344, 13: 348}
@@ -2830,7 +2830,7 @@ LET_ARRAY_ASSIGN_LCP = {4: 280, 5: 284, 6: 288, 7: 292, 12: 296, 13: 300}
 
 # INC/DEC/ADD/SUB/MUL/DIV as STATEMENTS (e.g. "INC i%", "ADD i%,5") --
 # confirmed directly from a comment in a ground-truth real program's own
-# source ("hell.lst", from the companion GFA Decompiler project's test
+# source ("hell.lst", from a separate, unpublished project's test
 # archive): "124(NEXT),76(FOR),256(LET),640(INC),672(DEC),704(ADD),
 # 736(SUB),768(MUL),800(DIV)". INC/DEC take just the variable (no
 # value); ADD/SUB/MUL/DIV take the variable, a literal ',', then a
@@ -3003,7 +3003,7 @@ def _try_bare_int_literal_array_value(rhs: str, *, simple_index: bool = False, p
     tokenize_expr's own 'was_first_token' branch and emitted the WRONG,
     one-byte-longer 201+200-filler shape instead.
 
-    CONFIRMED via a real Hatari compile (the companion GFA Decompiler
+    CONFIRMED via a real Hatari compile (a separate, unpublished
     project's test file DIMPROBF.GFA, an editor-resave of a
     file this project's own tokenizer had produced): 'arr%(0)=5',
     'arr2%(1,1)=9', 'px%(0)=50', 'py%(0)=50', 'px%(1)=150', and
@@ -3073,7 +3073,7 @@ def _v_h_data_rhs(rhs: str, pool: IdentPool) -> bytes:
     float path instead, having never been recognized as one combined
     literal token at all.
 
-    CONFIRMED via a real Hatari compile (the companion GFA Decompiler
+    CONFIRMED via a real Hatari compile (a separate, unpublished
     project's test file VTILDE2.PRG, 'V~H=100'/'V~H=0') plus the
     original VTILDE.PRG's own 'V~H=-1': all three encode as plain
     [pft 201][0x00 filler][4-byte two's-complement value] -- zero filler,
@@ -3835,7 +3835,7 @@ def encode_line(
     # includes its own opening paren), the args, the combined ")=" token,
     # then the value expression -- confirmed byte-for-byte against a real
     # editor-saved .GFA for 'OB_STATE(tree_main%,obj_main_items&)=0'
-    # (found via the companion GFA Decompiler project's MULTI_V1 crash
+    # (found via a separate, unpublished project's MULTI_V1 crash
     # investigation: an earlier version of that project's own matcher
     # used a '{OB_STATE(...)}=value' curly-brace wrapper here, reasoning
     # by analogy with OB_SPEC/BYTE{/WORD{ -- since the bare form didn't
@@ -3903,8 +3903,8 @@ def encode_line(
     # dedicated lcp whose GFALCT text already includes the opening
     # brace, followed by the address expression, the combined "}="
     # token (pft 67 -- same shape as array-element assignment's ")="
-    # token), then the value expression. Found via the companion GFA
-    # Decompiler project's MULTI_V1 round-trip work hitting
+    # token), then the value expression. Found via a separate,
+    # unpublished project's MULTI_V1 round-trip work hitting
     # 'CHAR{LPEEK(OB_SPEC(...))}=pack_name$' -- only BYTE/WORD/CARD/LONG
     # were confirmed/implemented before; INT/CHAR/FLOAT/DOUBLE/SINGLE
     # share the exact same "}=" shape, same GFALCT-brace convention.
@@ -4039,8 +4039,8 @@ def encode_line(
     # plain "GOSUB name" elsewhere in this file, which IS confirmed
     # correct for that construct via extensive separate ground truth).
     # That was wrong for the ON-MENU-GOSUB family specifically: a real
-    # GFA-BASIC -s debug compile (MENUFNPS.PRG/.GFA, companion GFA
-    # Decompiler project, 2026-09-09) byte-diffed "ON MENU GOSUB
+    # GFA-BASIC -s debug compile (MENUFNPS.PRG/.GFA, a separate,
+    # unpublished project, 2026-09-09) byte-diffed "ON MENU GOSUB
     # menu_gosub_target" against this tokenizer's own output and showed
     # the real file using marker 224+11 (0xEB) with a single index byte
     # (0x00), not 240+11 (0xFB) with a two-byte index (0x0000) -- same
@@ -4297,7 +4297,7 @@ def encode_line(
     m = _LABEL_RE.match(body)
     if m and not _FILENAME_STATEMENT_PREFIX_RE.match(m.group(1)):
         # lcp=252 confirmed directly against a ground-truth compiled
-        # label ("var_length:" in the companion GFA Decompiler project's
+        # label ("var_length:" in a separate, unpublished project's
         # test archive) -- NOT 1668 (that's the INLINE/raw-machine-code
         # marker; using it here would make the decoder treat everything
         # after this line as opaque binary, not further statements).
@@ -4836,7 +4836,7 @@ def encode_line(
     # begins at an even address and it is initially filled with zeros.
     # When implementing INLINE this address is written to the integer
     # variable addr."). Confirmed byte-for-byte against a real editor-
-    # saved MULTI_V1.GFA (companion GFA Decompiler project): lcp=1668,
+    # saved MULTI_V1.GFA (a separate, unpublished project): lcp=1668,
     # then addr encoded as an ordinary bare variable-reference token
     # (not baked into the header the way most other statements' operands
     # are), then a literal ',' token, then marker byte 70, then -- if
@@ -4849,8 +4849,8 @@ def encode_line(
     # only way to populate this area with real non-zero content at
     # edit time (out of reach for a text-only .lst source); this
     # project's own convention is to zero-fill and load real content at
-    # runtime instead, with a BLOAD right after (see the companion GFA
-    # Decompiler project's README for MULTI_V1's own confirmed working
+    # runtime instead, with a BLOAD right after (see a separate,
+    # unpublished project's README for MULTI_V1's own confirmed working
     # example of this pattern). Per the manual, no trailing comment is
     # possible on this statement (the byte that would hold it is
     # reserved for the data area instead) -- any comment is dropped.
@@ -5051,7 +5051,7 @@ def encode_line(
             lcp = 864
         if lcp == 860 and len(_split_top_level_commas(rest.strip())) == 4:
             # VDISYS has multiple lcp forms depending on argument count
-            # (the companion GFA Decompiler project's own disassembled
+            # (a separate, unpublished project's own disassembled
             # corpus shows real VDISYS calls with 1, 3, and 4 arguments
             # -- see 2048_source.txt). Only the 4-argument form's own lcp
             # is confirmed so far: 868, not the base 860 -- confirmed
@@ -5068,7 +5068,7 @@ def encode_line(
             # pointer-argument form ('BITBLT addr%', an INLINE-style MFDB
             # struct address) which uses a genuinely different lcp,
             # 1604. CONFIRMED via a real Hatari compile (the companion
-            # GFA Decompiler project's test file DIMPROBF.GFA,
+            # a separate, unpublished project's test file DIMPROBF.GFA,
             # an editor-resave of a file this project's own tokenizer
             # had produced): 'BITBLT addr%' -> '[lcp 1604][addr%][46]',
             # NOT lcp 1596 the way this project always emitted regardless
@@ -5185,8 +5185,7 @@ def encode_line(
                 # the plain fallthrough every other _SIMPLE_KEYWORDS
                 # statement uses. Confirmed real bug fixed here, not
                 # guessed: a real GFA-BASIC editor round-trip
-                # (the test files FOO_TEST.LST/.GFA in the companion
-                # GFA Decompiler project) showed 'GOTO foo' must stay
+                # (the test files FOO_TEST.LST/.GFA in a separate, unpublished project) showed 'GOTO foo' must stay
                 # 'foo', while this project's own tokenizer/detokenizer
                 # pair had been silently rendering it 'foo#' (the
                 # default-Float sigil) -- undetected until now because
@@ -5743,7 +5742,7 @@ def encode_line(
 
     # "@name" / "@name(args)" -- direct PROCEDURE/FUNCTION call syntax.
     # lcp=248 confirmed against ground truth ("@procedure" in the
-    # companion GFA Decompiler project's test archive): resolves the
+    # a separate, unpublished project's test archive): resolves the
     # callee's name directly in the header (type 11, same group as ">
     # PROCEDURE" declarations). Unlike "> PROCEDURE"/"> FUNCTION" (whose
     # decoder peeks ahead and synthesizes "(" without consuming a token),
@@ -5863,7 +5862,7 @@ def _append_comment(out: bytearray, comment: tuple[int, str] | None) -> None:
         # treats as a harmless no-comment terminator when nothing
         # follows it), then an even-byte pad if needed -- confirmed
         # against a real GFA-BASIC editor's own tokenized output
-        # (the companion GFA Decompiler project's Hatari-based
+        # (a separate, unpublished project's Hatari-based
         # verification). The previous version of this function omitted
         # the sentinel entirely, reasoning (wrongly) that our own
         # detokenizer's lenient `while pos < len(raw)` loop tolerates
@@ -5936,7 +5935,7 @@ _SIMPLE_KEYWORDS = {
     "ARRAYFILL": 1588, "LINE INPUT": 616, "BMOVE": 852, "DELETE": 1404,
     "CLS": 1260,
     # Confirmed 2026-09-10 via COVFULL.LST vs a real editor's own
-    # COVFULL9.GFA (companion GFA Decompiler project): bare 'MONITOR'
+    # COVFULL9.GFA (a separate, unpublished project): bare 'MONITOR'
     # (lcp 192, from GFALCT index 48) was simply missing from this
     # dict, so it fell through to being tokenized as an ordinary bare
     # identifier/expression statement instead -- wrong lcp (240) and
@@ -5948,7 +5947,7 @@ _SIMPLE_KEYWORDS = {
     # table dump (a companion project's test corpus) contains the literal
     # line 'DATA 1024,"ALERT "', i.e. gfalct index 256 * 4 = 1024. ALERT
     # had never been exercised by any program in that corpus, so nothing
-    # caught the gap until the companion GFA Decompiler project tried to
+    # caught the gap until a separate, unpublished project tried to
     # round-trip a real ALERT statement.
     "ALERT": 1024,
     # RESUME: gfalct has three entries sharing display text ('RESUME' at
@@ -5964,7 +5963,7 @@ _SIMPLE_KEYWORDS = {
     # lcp 424/428's own distinct real-source triggers are still
     # unconfirmed -- left unhandled rather than guessed.
     "RESUME": 420,
-    # Batch found systematically via the companion GFA Decompiler
+    # Batch found systematically via a separate, unpublished
     # project's command-coverage regression suite (deliberately
     # exercising every gfalct/gfapft/gfasft entry, rather than waiting
     # for real-world code to happen to hit a gap) rather than one at a
@@ -5979,13 +5978,13 @@ _SIMPLE_KEYWORDS = {
     "DEFBYT": 1532, "DEFWRD": 1536, "DEFBIT": 1540, "DEFSTR": 1544,
     "TRON": 572, "TROFF": 584,
     # CHDIR: never implemented -- explains a pre-existing workaround in
-    # the companion GFA Decompiler project (its MULTI_V1 round-trip test
+    # a separate, unpublished project (its MULTI_V1 round-trip test
     # substituted a REM comment for the real CHDIR line rather than
     # testing it, from before this statement's absence was diagnosed).
     "CHDIR": 1244,
     # ON ERROR GOSUB / ON BREAK GOSUB / ON BREAK CONT: confirmed via the
     # independent gfalist/sky reference implementation (mmuman/gfalist,
-    # vendored in the companion GFA Decompiler project) that these are
+    # vendored in a separate, unpublished project) that these are
     # each their own fixed compound lcp -- NOT special-cased anywhere in
     # gfalist's own decode switch, meaning (unlike bare GOSUB's dedicated
     # PROCEDURE-group target resolution) the handler name after them is
@@ -6000,8 +5999,8 @@ _SIMPLE_KEYWORDS = {
     # code path anywhere in this file, found by diffing the full gfalct
     # table against every lcp literal referenced in this module and
     # cross-checking each candidate against gfalist_reference/sky.c's
-    # own decode switch (mmuman/gfalist, vendored in the companion GFA
-    # Decompiler project). None of these appear in that switch at all
+    # own decode switch (mmuman/gfalist, vendored in a separate,
+    # unpublished project). None of these appear in that switch at all
     # -- meaning, on the decode side, they need no special operand
     # parsing beyond "print the keyword text, then decode whatever
     # generic expression tokens follow" -- the same mechanism every
@@ -7439,7 +7438,7 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
     #                 wrong, and load-bombing the real editor on any
     #                 program actually using its declared variables
     #                 (confirmed against Hatari-compiled test programs in
-    #                 the companion GFA Decompiler project). Sized here
+    #                 a separate, unpublished project). Sized here
     #                 per GFAVST type index using each GFA-BASIC scalar
     #                 type's own real runtime size (REAL=8, STRING
     #                 descriptor=6, INTEGER=4 -- not the 2-byte value
@@ -7488,8 +7487,8 @@ def tokenize_source(text: str, var_order: list[str] | None = None, inline_dir: P
     # bundled default.gfa/hell.gfa test files (both containing
     # PROCEDURE definitions, both with the classic identifier pool
     # only -- no extra literal-constant pool), PLUS three Hatari-
-    # compiled ground-truth probes built for the companion GFA
-    # Decompiler project (AESPROBE/WINPROBE/MENUFNPS -- resaved by the
+    # compiled ground-truth probes built for a separate,
+    # unpublished project (AESPROBE/WINPROBE/MENUFNPS -- resaved by the
     # real editor after a naive sep[19]-4 guess here bombed the editor
     # 3 times on load for the PROCEDURE-containing one, MENUFNPROBE).
     # A previous placeholder guessed sep[19]-4 instead -- that number

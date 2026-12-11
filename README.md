@@ -65,7 +65,7 @@ python gfa_tokenizer.py source.lst -o output.gfa
 
 ## Verification
 
-Every construct this tool supports has been confirmed against the real GFA-BASIC editor and compiler running under emulation (Hatari) — not just round-tripped through this project's own tokenizer/detokenizer pair, which is more lenient than the real editor about some byte-level details. All **423 real GFA-BASIC 3.x statement keywords** have a confirmed working encoding. The full verification corpus (an independent compiler's own bundled test archive plus hand-curated edge cases, ~5,900 lines) round-trips byte-for-byte clean.
+Every construct this tool supports has been confirmed against the real GFA-BASIC editor and compiler running under emulation (Hatari) — not just round-tripped through this project's own tokenizer/detokenizer pair, which is more lenient than the real editor about some byte-level details. All **423 real GFA-BASIC 3.x statement keywords** have a confirmed working encoding. The full verification corpus (an independent compiler's own bundled test archive plus hand-curated edge cases, ~5,900 lines) round-trips byte-for-byte clean. The verification harness (which runs the real editor under emulation) and that corpus are kept private and are not part of this repository.
 
 ## Supported Constructs
 
