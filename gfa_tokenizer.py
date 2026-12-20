@@ -12,9 +12,11 @@ documented in gfa_detokenizer.py:
   offset 12+:    38 x 4-byte big-endian "sep" pointers (sep[0] is always 0)
   pool_base = 12 + 38*4 = 164
 
-TARGET VERSION: this tool writes the GFA-BASIC 3.5+ token dialect only (file-format version 4, as saved by the 3.6TT/3.6TE
-editor).  It does NOT write the 3.0x/3.07E dialect: a 3.07E editor loads the output and re-saves it in its own format, but
-relabelling the header as version 3 crashes both the 3.07E editor and its standalone compiler (checked 2026-11-04).
+TARGET VERSION: by default this tool writes the GFA-BASIC 3.6TT E token dialect (file-format version 4).  `--target 378` writes the
+GBE 3.78 rules and `--target 307` writes the same tokens as 3.6TT E with file-format version 3 in the header, which is the only
+format the standalone GFA 3.07E compiler reads (checked 2026-12-20: five 3.07E programs recovered by the decompiler compile with the real
+3.07E compiler from the version-3 file; a DIR_BAUM.GFA written by a 3.07E editor and the same listing tokenized here compile to
+identical programs).  The 3.07E editor may still refuse statements that only exist in 3.5+: use --reject-as-comment or --lint-only.
 
 Identifier pool: 16 groups (by sigil), each a sequence of Pascal strings.
 Program listing: sequence of [2-byte size][token bytes] lines.
@@ -6539,6 +6541,7 @@ def _scan_declared_deffn_names(lines: list[str]) -> set[str]:
 TOKENIZE_PROFILES = {
     "36": "GFA-BASIC 3.6TT E (default)",
     "378": "GFA-BASIC GBE 3.78",
+    "307": "GFA-BASIC 3.07E (file-format version 3)",
 }
 
 _378_DETECT_PATTERN = re.compile(
@@ -7538,10 +7541,15 @@ def tokenize_file(
 ) -> tuple[int, str]:
     """Convert .lst to .gfa. Returns (line count, resolved target '36' | '378')."""
     text = src.read_bytes().decode("latin1")      # no newline translation
-    target = resolve_tokenize_profile(profile, text)
+    as_v3 = profile.strip().lower() == "307"
+    target = "36" if as_v3 else resolve_tokenize_profile(profile, text)
     data = tokenize_source(text, var_order, inline_dir, target=target, rejected=rejected)
+    if as_v3:
+        # GFA 3.07E profile: same token bytes as 3.6TT E, file-format version 3 (what the 3.07E compiler reads).  Checked
+        # 2026-12-20: the five Outland games compile with the real 3.07E compiler from the version-3 file.
+        data = data[:1] + bytes([3]) + data[2:]
     dest.write_bytes(data)
-    return len(text.replace("\r\n", "\n").split("\n")), target
+    return len(text.replace("\r\n", "\n").split("\n")), ("307" if as_v3 else target)
 
 
 # ---------------------------------------------------------------------------
@@ -7565,9 +7573,9 @@ def run_cli(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--target",
         dest="profile",
-        choices=("36", "378", "auto"),
+        choices=("36", "378", "307", "auto"),
         default="36",
-        help="output profile: 3.6TT E (36, default), GBE 3.78 (378), or auto-detect from listing",
+        help="output profile: 3.6TT E (36, default), GBE 3.78 (378), GFA 3.07E file format version 3 (307), or auto-detect from listing",
     )
     parser.add_argument(
         "--reject-as-comment",
