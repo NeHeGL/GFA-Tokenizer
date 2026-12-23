@@ -1,6 +1,6 @@
 # What's new
 
-## Unreleased
+## 1.7.0
 
 - **`--target 307`:** writes file-format version 3, the only format the standalone GFA 3.07E compiler reads. The token bytes are the 3.6TT E ones; five programs recovered from 3.07E binaries compile with the real 3.07E compiler from the version-3 output.
 
