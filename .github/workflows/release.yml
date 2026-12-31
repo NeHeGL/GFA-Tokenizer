@@ -3,6 +3,11 @@ name: Release
 on:
   workflow_dispatch:
     inputs:
+      linux_only:
+        description: 'Only build the Linux download and add it to the existing release'
+        type: boolean
+        required: false
+        default: false
       mac_only:
         description: 'Only build the Mac download and add it to the existing release'
         type: boolean
@@ -18,7 +23,7 @@ on:
 
 jobs:
   windows-release:
-    if: ${{ !inputs.mac_only }}
+    if: ${{ !inputs.mac_only && !inputs.linux_only }}
     runs-on: windows-latest
     permissions:
       contents: write
@@ -86,7 +91,7 @@ jobs:
   # A Mac download for the same release: built and briefly started on GitHub's Mac, not tried on a real one.
   mac-release:
     needs: windows-release
-    if: ${{ always() && (inputs.mac_only || needs.windows-release.result == 'success') }}
+    if: ${{ always() && !inputs.linux_only && (inputs.mac_only || needs.windows-release.result == 'success') }}
     runs-on: macos-latest
     timeout-minutes: 30
     permissions:
@@ -140,5 +145,58 @@ jobs:
           ### Linux
 
           There is no ready-made download. On the [project page](https://github.com/NeHeGL/GFA-Tokenizer) choose **Code**, then **Download ZIP**, extract it and run `sh setup.sh`.
+          NOTES
+          gh release edit "$VERSION" --notes-file notes.md
+
+  # A Linux download for the same release, built on an older Ubuntu so it also runs on newer ones.
+  # It runs after the Mac job, so the two never edit the release notes at the same time.
+  ubuntu-release:
+    needs: [windows-release, mac-release]
+    if: ${{ always() && !inputs.mac_only && (inputs.linux_only || needs.windows-release.result == 'success') }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      PROGRAM: "dist/GFA Tokenizer"
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Build with setup.sh
+        run: |
+          sudo apt-get update -q
+          PYTHON="$(which python)" sh setup.sh build
+      - name: Start it
+        env:
+          KIND: gui
+        run: |
+          sudo apt-get install -y -q xvfb
+          SDL_AUDIODRIVER=dummy xvfb-run -a "./$PROGRAM" > out.txt 2>&1 &
+          pid=$!
+          sleep 25
+          if ! kill -0 $pid 2>/dev/null; then cat out.txt; echo "It stopped by itself."; exit 1; fi
+          kill $pid
+      - name: Add it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          file="GFA-Tokenizer-$VERSION-linux-x64.tar.gz"
+          mkdir pkg
+          cp "$PROGRAM" README.md app_image.jpg pkg/
+          if [ -f LICENSE ]; then cp LICENSE pkg/; fi
+          tar -czf "$file" -C pkg .
+          gh release upload "$VERSION" "$file" --clobber
+          gh release view "$VERSION" --json body -q .body | tr -d '\r' | awk '/^### Linux/{exit} {print}' > notes.md
+          sed "s/@VERSION@/$VERSION/g" >> notes.md <<'NOTES'
+          ### Linux
+
+          Download `GFA-Tokenizer-@VERSION@-linux-x64.tar.gz`, extract it and run the program.
+
+          *Needs 64-bit Ubuntu 22.04 or newer. Other distributions may work.*
+
+          **It has not been tried on a real Linux desktop. Please test it** and [open an issue](https://github.com/NeHeGL/GFA-Tokenizer/issues) to say whether it works.
           NOTES
           gh release edit "$VERSION" --notes-file notes.md
