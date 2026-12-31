@@ -120,8 +120,15 @@ jobs:
           if [ -f LICENSE ]; then cp LICENSE pkg/; fi
           tar -czf "$file" -C pkg .
           gh release upload "$VERSION" "$file" --clobber
-          gh release view "$VERSION" --json body -q .body > notes.md
-          if ! grep -q '^### Mac' notes.md; then
-            printf '\n### Mac (untested on a real Mac)\n`%s` is for Macs with Apple silicon. It was built and started on a GitHub Mac, but nobody has used it on one yet. It is not signed by Apple, so macOS blocks it the first time: open **System Settings, Privacy & Security** and choose **Open Anyway**. If it does not work, please open an issue.\n' "$file" >> notes.md
-            gh release edit "$VERSION" --notes-file notes.md
-          fi
+          # one download list for every system, in place of the Windows-only text
+          gh release view "$VERSION" --json body -q .body | tr -d '\r' | awk '/^### (Download|Requirements|Mac)/{exit} {print}' > notes.md
+          sed "s/@VERSION@/$VERSION/g" >> notes.md <<'NOTES'
+          ### Download
+
+          - **Windows 10 or 11:** `GFA-Tokenizer-@VERSION@-windows-x64.zip`. Extract it and run the program; nothing to install.
+          - **Mac (Apple silicon):** `GFA-Tokenizer-@VERSION@-macos-arm64.tar.gz`. Extract it and run the program. The program isn't signed, so macOS blocks it the first time: open **System Settings**, **Privacy & Security**, and choose **Open Anyway**.
+          - **Linux:** on the [project page](https://github.com/NeHeGL/GFA-Tokenizer) choose **Code**, then **Download ZIP**, and run `sh setup.sh`.
+
+          **Have a Mac? Please try it** and [open an issue](https://github.com/NeHeGL/GFA-Tokenizer/issues) to say whether it works.
+          NOTES
+          gh release edit "$VERSION" --notes-file notes.md
