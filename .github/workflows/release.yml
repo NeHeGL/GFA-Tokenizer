@@ -31,11 +31,9 @@ jobs:
         with:
           python-version: '3.13'
 
-      - name: Install dependencies
-        run: pip install -r requirements.txt pyinstaller
-
-      - name: Build with PyInstaller
-        run: python -m PyInstaller "GFA Tokenizer.spec" --noconfirm
+      - name: Build with setup.bat
+        shell: cmd
+        run: call .\setup.bat build
 
       - name: Package release zip
         shell: pwsh
