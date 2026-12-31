@@ -2,6 +2,15 @@
 
 **Runs on Windows, Linux and macOS.** The release download is for Windows; on Linux and macOS, build from source with `build_linux.sh` or `build_mac.sh`. macOS is untested.
 
+## Easy setup (from the source code)
+
+Download the source (**Code**, then **Download ZIP**) and unzip it. Then:
+
+- **Windows:** double-click `setup.bat`.
+- **Linux and macOS:** run `sh setup.sh`.
+
+A small window offers **Start app**, **Build single program**, **Add shortcuts** and **Install / repair**. It installs what is needed, and asks before installing Python or other tools.
+
 ![GFA Tokenizer](app_image.jpg)
 
 **Direction: `.lst` -> `.gfa`** (readable source in, tokenized binary out). For the reverse direction (`.gfa` -> `.lst`), see the companion [GFA Detokenizer](https://github.com/NeHeGL/GFA-Detokenizer) project.
@@ -51,7 +60,7 @@ Checked against a real GFA-BASIC 3.07E setup (2026-11-04):
 
 ## Usage
 
-**Windows:** Double-click `start_app.bat` — it creates a local `.venv` and installs dependencies from `requirements.txt`, then launches the app. Command-line arguments are passed through, e.g. `start_app.bat source.lst`.
+**Windows:** double-click `setup.bat` and press **Start app**. **Linux and macOS:** `sh setup.sh`.
 
 **GUI:** run with no arguments. Source is Browse-only (pick a `.lst` file). Output defaults to the same name with a `.gfa` extension in the same folder as the source, and is freely editable before you click Convert.
 

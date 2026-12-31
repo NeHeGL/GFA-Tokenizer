@@ -10,18 +10,20 @@ echo   GFA Tokenizer - Build EXE
 echo  ============================================================
 echo.
 
-:: -- Make sure the virtual environment exists --------------------
+:: -- The virtual environment and the program's packages ------------
 if not exist ".venv\Scripts\python.exe" (
-    echo  [INFO] Virtual environment not found. Running installer...
-    echo.
-    set GFA_AUTO_INSTALL=1
-    call "%~dp0install.bat"
-    set GFA_AUTO_INSTALL=
+    python -m venv .venv
     if errorlevel 1 (
-        echo  [ERROR] Installation failed. Fix the errors above and try again.
-        pause
+        echo  [ERROR] Python 3.11 or newer is needed: https://www.python.org/downloads/
+        if not defined CI pause
         exit /b 1
     )
+)
+".venv\Scripts\python.exe" -m pip install --quiet -r requirements.txt
+if errorlevel 1 (
+    echo  [ERROR] Installing the requirements failed. See the lines above.
+    if not defined CI pause
+    exit /b 1
 )
 
 :: -- Regenerate the icon if it's missing --------------------------
