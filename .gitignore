@@ -7,7 +7,6 @@
 !LICENSE
 !README.md
 !app_image.jpg
-!build_windows.bat
 !gfa_378_tables.py
 !gfa_align.py
 !gfa_bare_kw.py
@@ -26,14 +25,10 @@
 !requirements.txt
 !setup.bat
 !setup.sh
-!setup_app.py
-!setup.json
 !.gitattributes
 !.github/
 !.github/FUNDING.yml
 !.github/workflows/
 !.github/workflows/release.yml
 .venv-unix/
-!build_linux.sh
 !.gitattributes
-!build_mac.sh
