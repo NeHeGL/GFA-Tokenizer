@@ -18,6 +18,17 @@ if errorlevel 3 set "DO=shortcuts" & goto :go
 if errorlevel 2 set "DO=build" & goto :go
 if errorlevel 1 set "DO=app" & goto :go
 :go
+call :dispatch %2
+set RC=%errorlevel%
+rem a double-clicked window must not vanish before the problem can be read
+if not "%RC%"=="0" if "%~1"=="" if not defined CI (
+    echo.
+    echo Something did not work. The messages above say why.
+    pause
+)
+exit /b %RC%
+
+:dispatch
 set "DO=%DO:-=_%"
 if /i "%DO%"=="app" goto :do_app
 if /i "%DO%"=="build" goto :do_build
@@ -32,7 +43,7 @@ start "" ".venv\Scripts\pythonw.exe" gfa_tokenizer.py
 exit /b 0
 
 :do_build
-call :build %2
+call :build %1
 set RC=%errorlevel%
 exit /b %RC%
 
@@ -80,13 +91,19 @@ echo  ============================================================
 echo.
 
 :: -- The virtual environment and the program's packages ------------
+set "PYBASE=python"
+python -c "import sys,tkinter; sys.exit(sys.version_info<(3,11))" >nul 2>&1
+if errorlevel 1 if not defined CI (
+    echo Python 3.11 or newer is needed, once.
+    choice /m "Install Python 3.13 now with winget"
+    if not errorlevel 2 winget install -e --id Python.Python.3.13 --accept-package-agreements --accept-source-agreements
+    set "PYBASE=%LOCALAPPDATA%\Programs\Python\Python313\python.exe"
+)
+if not exist ".venv\Scripts\python.exe" "%PYBASE%" -m venv .venv
 if not exist ".venv\Scripts\python.exe" (
-    python -m venv .venv
-    if errorlevel 1 (
-        echo  [ERROR] Python 3.11 or newer is needed: https://www.python.org/downloads/
-        if not defined CI pause
-        exit /b 1
-    )
+    echo  [ERROR] Python 3.11 or newer is needed: https://www.python.org/downloads/
+    if not defined CI pause
+    exit /b 1
 )
 ".venv\Scripts\python.exe" -m pip install --quiet -r requirements.txt
 if errorlevel 1 (
