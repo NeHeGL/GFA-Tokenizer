@@ -54,7 +54,7 @@ python gfa_tokenizer.py source.lst -o output.gfa
 
 ## Building a standalone .exe
 
-`build.bat` builds `dist\GFA Tokenizer.exe` via PyInstaller (no console window, custom icon).
+`build_windows.bat` builds `dist\GFA Tokenizer.exe` via PyInstaller (no console window, custom icon).
 
 ## How It Works
 
@@ -105,3 +105,14 @@ Every construct this tool supports has been confirmed against the real GFA-BASIC
 If you find this project useful, you can support my work on [Ko-fi](https://ko-fi.com/nehegl).
 
 [![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/nehegl)
+
+## Building on Linux and macOS
+
+```bash
+sh build_linux.sh   # Linux
+sh build_mac.sh     # macOS
+```
+
+On Ubuntu, Debian and Mint the Linux scripts install the system packages they need (`sudo` asks for your password).
+
+Needs Python 3.11+ with venv and tkinter (Debian/Ubuntu: `sudo apt install python3-venv python3-tk`). The program is written to `dist/`. Windows, Linux and macOS build files are included, but only Windows has been tested thoroughly. The release download is for Windows. On a Mac, get Python from Homebrew (`brew install python@3.12 python-tk@3.12`).
