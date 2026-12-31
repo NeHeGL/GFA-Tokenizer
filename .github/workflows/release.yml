@@ -17,7 +17,7 @@ on:
         default: ''
 
 jobs:
-  build-and-release:
+  win-release:
     if: ${{ !inputs.mac_only }}
     runs-on: windows-latest
     permissions:
@@ -84,9 +84,9 @@ jobs:
           files: ${{ env.ZIP_NAME }}
 
   # A Mac download for the same release: built and briefly started on GitHub's Mac, not tried on a real one.
-  mac:
-    needs: build-and-release
-    if: ${{ always() && (inputs.mac_only || needs.build-and-release.result == 'success') }}
+  mac-release:
+    needs: win-release
+    if: ${{ always() && (inputs.mac_only || needs.win-release.result == 'success') }}
     runs-on: macos-latest
     timeout-minutes: 30
     permissions:
