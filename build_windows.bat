@@ -26,19 +26,6 @@ if errorlevel 1 (
     exit /b 1
 )
 
-:: -- Regenerate the icon if it's missing --------------------------
-if not exist "icon.ico" (
-    echo  [INFO] icon.ico not found, generating it...
-    ".venv\Scripts\python.exe" -m pip install --quiet Pillow
-    ".venv\Scripts\python.exe" make_icon.py
-    if errorlevel 1 (
-        echo  [ERROR] Icon generation failed.
-        pause
-        exit /b 1
-    )
-    echo.
-)
-
 :: -- Install PyInstaller (build-time only, not in requirements.txt) --
 echo  [INFO] Installing PyInstaller...
 ".venv\Scripts\python.exe" -m pip install --quiet pyinstaller
