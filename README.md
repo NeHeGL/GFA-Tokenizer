@@ -6,6 +6,14 @@
 
 Converts readable GFA-BASIC `.lst` source listings into the tokenized `.gfa` binary format the Atari ST GFA-BASIC editor loads and saves. Produced files can be loaded into the real GFA-BASIC editor and compiled with the real compiler.
 
+## What's New
+
+### v2.0.0
+
+- **Added:** build scripts for Linux (`build_linux.sh`) and macOS (`build_mac.sh`). Windows is tested most; macOS is untested. The download is for Windows.
+- The Windows build script is now `build_windows.bat` (was `build.bat`).
+- No changes to the program itself on Windows.
+
 ## Which GFA-BASIC versions this targets
 
 **This tool generates the GFA-BASIC 3.5+ token format only** (file-format version 4, the one the 3.6TT/3.6TE editor writes and the 3.78 editor keeps). It does not write the older 3.0x/3.07E token dialect.
