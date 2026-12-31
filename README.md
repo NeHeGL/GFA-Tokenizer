@@ -1,5 +1,7 @@
 # GFA Tokenizer for PC
 
+**Runs on Windows, Linux and macOS.** The release download is for Windows; on Linux and macOS, build from source with `build_linux.sh` or `build_mac.sh`. macOS is untested.
+
 ![GFA Tokenizer](app_image.jpg)
 
 **Direction: `.lst` -> `.gfa`** (readable source in, tokenized binary out). For the reverse direction (`.gfa` -> `.lst`), see the companion [GFA Detokenizer](https://github.com/NeHeGL/GFA-Detokenizer) project.
