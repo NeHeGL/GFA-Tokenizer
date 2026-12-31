@@ -121,14 +121,24 @@ jobs:
           tar -czf "$file" -C pkg .
           gh release upload "$VERSION" "$file" --clobber
           # one download list for every system, in place of the Windows-only text
-          gh release view "$VERSION" --json body -q .body | tr -d '\r' | awk '/^### (Download|Requirements|Mac)/{exit} {print}' > notes.md
+          gh release view "$VERSION" --json body -q .body | tr -d '\r' | awk '/^### (Download|Requirements|Windows|Mac)/{exit} {print}' > notes.md
           sed "s/@VERSION@/$VERSION/g" >> notes.md <<'NOTES'
-          ### Download
+          ### Windows
 
-          - **Windows 10 or 11:** `GFA-Tokenizer-@VERSION@-windows-x64.zip`. Extract it and run the program; nothing to install.
-          - **Mac (Apple silicon):** `GFA-Tokenizer-@VERSION@-macos-arm64.tar.gz`. Extract it and run the program. The program isn't signed, so macOS blocks it the first time: open **System Settings**, **Privacy & Security**, and choose **Open Anyway**.
-          - **Linux:** on the [project page](https://github.com/NeHeGL/GFA-Tokenizer) choose **Code**, then **Download ZIP**, and run `sh setup.sh`.
+          Download `GFA-Tokenizer-@VERSION@-windows-x64.zip`, extract it and run the program. Nothing to install.
 
-          **Have a Mac? Please try it** and [open an issue](https://github.com/NeHeGL/GFA-Tokenizer/issues) to say whether it works.
+          *Needs Windows 10 or 11 (64-bit).*
+
+          ### Mac
+
+          Download `GFA-Tokenizer-@VERSION@-macos-arm64.tar.gz`, extract it and run the program. The program isn't signed, so macOS blocks it the first time: open **System Settings**, **Privacy & Security**, and choose **Open Anyway**.
+
+          *Needs a Mac with Apple silicon (M1 or newer).*
+
+          **This has not been tried on a real Mac. If you have one, please test it** and [open an issue](https://github.com/NeHeGL/GFA-Tokenizer/issues) to say whether it works.
+
+          ### Linux
+
+          There is no ready-made download. On the [project page](https://github.com/NeHeGL/GFA-Tokenizer) choose **Code**, then **Download ZIP**, extract it and run `sh setup.sh`.
           NOTES
           gh release edit "$VERSION" --notes-file notes.md
