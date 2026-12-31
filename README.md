@@ -1,10 +1,10 @@
 # GFA Tokenizer for PC
 
-**Runs on Windows, Linux and macOS.** The release download is for Windows; on Linux and macOS, run `sh setup.sh` from the source. macOS is untested.
+**Runs on Windows, Mac and Linux.** Ready-made downloads for each are on the [Releases page](https://github.com/NeHeGL/GFA-Tokenizer/releases/latest). The Mac version hasn't been tried on a real Mac: if you have one, please test it and open an issue.
 
 ## Setup (from the source code)
 
-To build the Linux and Mac version, download the source code first: **Code**, then **Download ZIP** (or `git clone`). The release download is only the Windows program.
+You only need this if you'd rather build it yourself: download the source code (**Code**, then **Download ZIP**, or `git clone`).
 
 Run `setup.bat` (Windows) or `sh setup.sh` (Linux, macOS). It prepares everything the first time, then lets you **start the app** or **build an .exe**.
 
@@ -12,7 +12,7 @@ Run `setup.bat` (Windows) or `sh setup.sh` (Linux, macOS). It prepares everythin
 
 ### v2.0.0
 
-- **Added:** Linux and macOS support (`sh setup.sh`). Windows is tested most; macOS is untested. The download is for Windows.
+- **Added:** Linux and Mac support.
 - No changes to the program itself on Windows.
 
 ## Which GFA-BASIC versions this targets
